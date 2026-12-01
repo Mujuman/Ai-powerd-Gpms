@@ -2,7 +2,7 @@ import axios from 'axios'
 import { getAccessToken, clearAuth } from './auth'
 
 const api = axios.create({
-  baseURL: '/api',
+  baseURL: import.meta.env.VITE_API_URL || '/api',
   withCredentials: true, // send refresh cookie on every request
 })
 

@@ -167,7 +167,17 @@ python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 ## Environment variables
 
-`.env.example` is a template, not a credential file. Backend scripts load the optional `backend/.env`; values already supplied by the shell take precedence. `AI_SERVICE_URL` and `AI_SERVICE_TOKEN` enable the internal local-model service; the AI service process must receive the same token as the backend. `AI_TITLE_GENERATION_MODEL` and `AI_EMBEDDING_MODEL` optionally select the local title-generation and sentence-embedding models. `REDIS_URL` is used by Celery.
+Environment examples are templates, not credential files. Backend scripts load `backend/.env`; values already supplied by the shell take precedence. `AI_SERVICE_URL` and `AI_SERVICE_TOKEN` enable the AI service; the AI service process must receive the same token as the backend. `AI_TITLE_GENERATION_MODEL` and `AI_EMBEDDING_MODEL` optionally select the local title-generation and sentence-embedding models. `REDIS_URL` is used by Celery.
+
+### Vercel deployment
+
+Deploy `frontend/` and `backend/` as separate Vercel projects, setting each project's Root Directory to its respective folder.
+
+- In the frontend project, set `VITE_API_URL` to the backend deployment URL followed by `/api` (for example, `https://your-backend-project.vercel.app/api`). This is a public build-time value, not a secret.
+- In the backend project, configure the database variables, `JWT_ACCESS_SECRET`, and `FRONTEND_ORIGIN` from `backend/.env.example`. Set `FRONTEND_ORIGIN` to the exact frontend origin, such as `https://your-frontend-project.vercel.app`, without a trailing slash. Add any additional permitted origins as a comma-separated list.
+- Set optional `SMTP_*` variables together if email is required. Set `AI_SERVICE_URL` and `AI_SERVICE_TOKEN` only when the AI service is deployed and reachable from the backend.
+- Do not configure `HOST` or `PORT` for Vercel. Vercel provides the function runtime. Generate a unique `JWT_ACCESS_SECRET` of at least 32 bytes and keep all database and service credentials in backend-only environment settings.
+- Vite embeds `VITE_*` values into the browser bundle. Never put secrets in frontend environment variables. Redeploy after changing environment values.
 
 ## Useful commands
 
