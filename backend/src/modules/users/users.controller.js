@@ -84,7 +84,8 @@ export const usersController = {
    */
   listDepartmentHeads: async (request, response, next) => {
     try {
-      const filters = { role: 'department_head', ...request.query }
+      const parsed = parseQuery(listUsersQuerySchema, request.query)
+      const filters = { ...parsed, role: 'department_head' }
       const result = await listUsers(filters)
       response.json({ success: true, data: result })
     } catch (error) {
