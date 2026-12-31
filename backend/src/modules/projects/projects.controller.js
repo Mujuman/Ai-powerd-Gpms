@@ -9,6 +9,7 @@ import {
   createStaffSchema,
   departmentQuerySchema,
   overrideResultSchema,
+  rejectRecommendationSchema,
   respondAdvisorAssignmentSchema,
   reviewSubmissionSchema,
   saveAdvisorMarksSchema,
@@ -172,7 +173,45 @@ export const projectsController = {
       const filters = parse(departmentQuerySchema, { departmentId: data.departmentId ?? request.query.departmentId })
       response.json({
         success: true,
-        data: await service.assignManualAdvisor(groupId, data.advisorUserId, filters, actor(request)),
+        data: await service.assignManualAdvisor(
+          groupId,
+          data.advisorUserId,
+          filters,
+          actor(request),
+          data.assignmentMethod,
+        ),
+      })
+    } catch (error) { next(error) }
+  },
+  recommendAdvisorForGroup: async (request, response, next) => {
+    try {
+      const groupId = parse(uuid, request.params.groupId)
+      const filters = parse(departmentQuerySchema, {
+        departmentId: request.body?.departmentId ?? request.query.departmentId,
+      })
+      response.json({
+        success: true,
+        data: await service.recommendAdvisorForGroup(groupId, filters, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  recommendAdvisorsBatch: async (request, response, next) => {
+    try {
+      const filters = parse(departmentQuerySchema, request.body ?? {})
+      response.json({
+        success: true,
+        data: await service.recommendAdvisorsBatch(filters, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  rejectAdvisorRecommendation: async (request, response, next) => {
+    try {
+      const groupId = parse(uuid, request.params.groupId)
+      const body = parse(rejectRecommendationSchema, request.body ?? {})
+      const filters = parse(departmentQuerySchema, { departmentId: body.departmentId ?? request.query.departmentId })
+      response.json({
+        success: true,
+        data: await service.rejectAdvisorRecommendation(groupId, body, filters, actor(request)),
       })
     } catch (error) { next(error) }
   },
@@ -264,8 +303,35 @@ export const projectsController = {
       const scheduleId = parse(uuid, request.params.scheduleId)
       const data = parse(assignExaminersSchema, request.body)
       const filters = parse(departmentQuerySchema, { departmentId: request.body.departmentId })
-      await service.assignExaminersManually(scheduleId, data.examinerUserIds, filters, actor(request))
+      await service.assignExaminersManually(
+        scheduleId,
+        data.examinerUserIds,
+        filters,
+        actor(request),
+        data.assignmentMethod,
+      )
       response.json({ success: true, message: 'Examiners assigned to the defense' })
+    } catch (error) { next(error) }
+  },
+  recommendExaminersWithAi: async (request, response, next) => {
+    try {
+      const scheduleId = parse(uuid, request.params.scheduleId)
+      const filters = parse(departmentQuerySchema, request.body ?? {})
+      response.json({
+        success: true,
+        data: await service.recommendExaminersWithAi(scheduleId, filters, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  rejectExaminerRecommendation: async (request, response, next) => {
+    try {
+      const scheduleId = parse(uuid, request.params.scheduleId)
+      const body = parse(rejectRecommendationSchema, request.body ?? {})
+      const filters = parse(departmentQuerySchema, { departmentId: body.departmentId ?? request.query.departmentId })
+      response.json({
+        success: true,
+        data: await service.rejectExaminerRecommendation(scheduleId, body, filters, actor(request)),
+      })
     } catch (error) { next(error) }
   },
   assignExaminerWithAi: async (request, response, next) => {

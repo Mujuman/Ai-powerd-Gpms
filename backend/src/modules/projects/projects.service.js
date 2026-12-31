@@ -527,77 +527,50 @@ export async function autoReviewMySubmissions(actor) {
   if (actor.role !== 'student') throw new HttpError(403, 'Student access is required')
   const projects = await repository.listStudentGroups(pool, actor.id)
   const reviewed = []
-  const advisorAssignments = []
   for (const project of projects) {
     const needsReview = isAwaitingAutomaticReview(project)
-    const needsAdvisor = project.submissionStatus === 'approved' && !project.advisorName
-    if (!needsReview && !needsAdvisor) continue
+    if (!needsReview) continue
 
-    let approval
-    let reviewNote
-    if (needsReview) {
-      const similarityCheck = await analyzeProjectSimilarity({
-        groupId: project.groupId,
-        departmentId: project.departmentId,
-        title: project.title,
-        description: project.description,
-      })
-      approval = evaluateSubmissionApproval(similarityCheck.comparisons)
-      reviewNote = automaticReviewNote(similarityCheck, approval)
-    }
-    const shouldAssignAdvisor = needsAdvisor || approval?.automaticallyApproved
-    const ranking = shouldAssignAdvisor
-      ? await rankAdvisorCandidates(project.departmentId, project.title, project.description)
-      : null
+    const similarityCheck = await analyzeProjectSimilarity({
+      groupId: project.groupId,
+      departmentId: project.departmentId,
+      title: project.title,
+      description: project.description,
+    })
+    const approval = evaluateSubmissionApproval(similarityCheck.comparisons, similarityCheck.thresholds)
+    const reviewNote = automaticReviewNote(similarityCheck, approval)
 
     await withTransaction(pool, async (connection) => {
       const group = await repository.findStudentGroup(connection, project.groupId, actor.id, true)
       if (!group) return
       const current = await repository.getLatestSubmission(connection, project.groupId, true)
       if (!current) return
-      if (needsReview) {
-        const hasLegacyAutomaticReviewNote = current.reviewNote?.startsWith('Automatic similarity check:')
-        if (current.id !== project.submissionId || current.status !== 'submitted'
-          || (current.reviewNote && !hasLegacyAutomaticReviewNote)) return
-        const decision = approval.automaticallyApproved ? 'approved' : 'rejected'
-        await repository.updateSubmissionReview(connection, current.id, null, decision, reviewNote)
-        await recordAudit(connection, {
-          userId: actor.id,
-          action: approval.automaticallyApproved
-            ? 'project_submissions.auto_approved'
-            : 'project_submissions.auto_rejected',
-          targetType: 'project_submission',
-          targetId: current.id,
-          remoteAddress: actor.remoteAddress,
-          metadata: {
-            groupId: project.groupId,
-            highestSimilarity: approval.highestSimilarity,
-            autoApprovalThreshold: approval.threshold,
-          },
-        })
-        reviewed.push({
-          submissionId: current.id,
-          status: decision,
-        })
-      } else if (current.id !== project.submissionId || current.status !== 'approved') {
-        return
-      }
-      if (shouldAssignAdvisor) {
-        advisorAssignments.push({
+      const hasLegacyAutomaticReviewNote = current.reviewNote?.startsWith('Automatic similarity check:')
+      if (current.id !== project.submissionId || current.status !== 'submitted'
+        || (current.reviewNote && !hasLegacyAutomaticReviewNote)) return
+      const decision = approval.automaticallyApproved ? 'approved' : 'rejected'
+      await repository.updateSubmissionReview(connection, current.id, null, decision, reviewNote)
+      await recordAudit(connection, {
+        userId: actor.id,
+        action: approval.automaticallyApproved
+          ? 'project_submissions.auto_approved'
+          : 'project_submissions.auto_rejected',
+        targetType: 'project_submission',
+        targetId: current.id,
+        remoteAddress: actor.remoteAddress,
+        metadata: {
           groupId: project.groupId,
-          title: project.title,
-          ...await assignApprovedProjectAdvisor(connection, {
-            groupId: project.groupId,
-            departmentId: project.departmentId,
-            ranking,
-            actor,
-            replaceExisting: needsReview,
-          }),
-        })
-      }
+          highestSimilarity: approval.highestSimilarity,
+          autoApprovalThreshold: approval.threshold,
+        },
+      })
+      reviewed.push({
+        submissionId: current.id,
+        status: decision,
+      })
     })
   }
-  return { reviewed, advisorAssignments }
+  return { reviewed, advisorAssignments: [] }
 }
 
 async function createProjectVersion(groupId, data, actor, { approvedEdit = false } = {}) {
@@ -629,9 +602,6 @@ async function createProjectVersion(groupId, data, actor, { approvedEdit = false
   })
   const approval = evaluateSubmissionApproval(similarityCheck.comparisons, similarityCheck.thresholds)
   const reviewNote = automaticReviewNote(similarityCheck, approval)
-  const advisorRanking = approval.automaticallyApproved
-    ? await rankAdvisorCandidates(group.departmentId, data.title, data.description)
-    : null
   similarityCheck.autoApproval = {
     automaticallyApproved: approval.automaticallyApproved,
     similarityClass: approval.similarityClass,
@@ -679,15 +649,7 @@ async function createProjectVersion(groupId, data, actor, { approvedEdit = false
       decision,
       reviewNote,
     )
-    const advisorAssignment = approval.automaticallyApproved
-      ? await assignApprovedProjectAdvisor(connection, {
-        groupId,
-        departmentId: group.departmentId,
-        ranking: advisorRanking,
-        actor,
-        replaceExisting: approvedEdit,
-      })
-      : null
+    const advisorAssignment = null
     await notifyGroupStudents(connection, groupId, {
       category: 'proposal',
       title: decision === 'approved' ? 'Project proposal approved' : 'Project proposal rejected',
@@ -798,10 +760,6 @@ export async function reviewSubmission(submissionId, decision, actor) {
   const submission = await repository.findSubmission(pool, submissionId)
   if (!submission) throw new HttpError(404, 'Project submission not found')
   const departmentId = assertDepartmentAccess(actor, submission.departmentId)
-  const advisorRanking = decision.decision === 'approved'
-    ? await rankAdvisorCandidates(departmentId, submission.title, submission.description)
-    : null
-  let advisorAssignment = null
   await withTransaction(pool, async (connection) => {
     const group = await repository.findGroupForDepartment(
       connection, submission.groupId, departmentId, true,
@@ -819,15 +777,14 @@ export async function reviewSubmission(submissionId, decision, actor) {
       decision.decision,
       decision.note,
     )
-    if (decision.decision === 'approved') {
-      advisorAssignment = await assignApprovedProjectAdvisor(connection, {
-        groupId: current.groupId,
-        departmentId,
-        ranking: advisorRanking,
-        actor,
-        replaceExisting: true,
-      })
-    }
+    await notifyGroupStudents(connection, current.groupId, {
+      category: 'proposal',
+      title: decision.decision === 'approved' ? 'Project title approved' : 'Project title rejected',
+      message: decision.decision === 'approved'
+        ? `Your Department Head approved "${current.title}".`
+        : `Your Department Head rejected "${current.title}": ${decision.note}`,
+      link: '/student/project/proposal',
+    })
     await recordAudit(connection, {
       userId: actor.id,
       action: `project_submissions.${decision.decision}`,
@@ -837,7 +794,7 @@ export async function reviewSubmission(submissionId, decision, actor) {
       metadata: { departmentId, note: decision.note },
     })
   })
-  return { id: submissionId, status: decision.decision, advisorAssignment }
+  return { id: submissionId, status: decision.decision, advisorAssignment: null }
 }
 
 export async function listStaff(filters, actor) {
@@ -1226,8 +1183,174 @@ export async function listSimilarityAnalyses(filters, actor) {
   return repository.listSimilarityAnalyses(pool, departmentId)
 }
 
-export async function assignManualAdvisor(groupId, advisorUserId, filters, actor) {
-  return assignAdvisor(groupId, advisorUserId, filters, actor, 'manual')
+export async function assignManualAdvisor(groupId, advisorUserId, filters, actor, method = 'manual') {
+  return assignAdvisor(groupId, advisorUserId, filters, actor, method)
+}
+
+export async function recommendAdvisorForGroup(groupId, filters, actor) {
+  const departmentId = assertDepartmentAccess(actor, filters.departmentId)
+  const group = await repository.findGroupForDepartment(pool, groupId, departmentId)
+  if (!group || !group.isActive) throw new HttpError(404, 'Active project group not found')
+  const project = await repository.getApprovedProjectText(pool, groupId)
+  if (!project) throw new HttpError(409, 'An advisor recommendation requires an approved project title')
+
+  const [candidates, workloadLimits, rules, current, ranking] = await Promise.all([
+    repository.listAdvisorCandidates(pool, departmentId),
+    repository.listAdvisorWorkloadLimits(pool, departmentId),
+    getRules(pool, departmentId),
+    repository.currentAdvisorAssignment(pool, groupId),
+    rankAdvisorCandidates(departmentId, project.title, project.description),
+  ])
+  if (!candidates.length) {
+    throw new HttpError(409, 'No active academic advisors are available in this department')
+  }
+
+  const deptCap = rules?.grouping?.maxAdvisorGroups ?? null
+  const enriched = candidates
+    .map((advisor) => {
+      const maxGroups = Number(deptCap ?? workloadLimits.get(advisor.userId) ?? 5)
+      const activeWorkload = Number(advisor.activeWorkload ?? 0)
+      const effectiveLoad = current?.advisorUserId === advisor.userId
+        ? Math.max(0, activeWorkload - 1)
+        : activeWorkload
+      return {
+        userId: advisor.userId,
+        fullName: advisor.fullName,
+        title: advisor.title,
+        specialization: advisor.specialization,
+        interests: advisor.interests,
+        similarity: ranking.scores.get(advisor.userId) ?? 0,
+        activeWorkload,
+        maxGroups,
+        eligible: effectiveLoad < maxGroups && current?.advisorUserId !== advisor.userId,
+        atCapacity: effectiveLoad >= maxGroups,
+      }
+    })
+    .sort((left, right) => (
+      Number(right.eligible) - Number(left.eligible)
+      || right.similarity - left.similarity
+      || left.activeWorkload - right.activeWorkload
+      || left.fullName.localeCompare(right.fullName)
+    ))
+
+  const recommended = enriched.find((c) => c.eligible) ?? enriched[0] ?? null
+  await withTransaction(pool, async (connection) => {
+    await recordAudit(connection, {
+      userId: actor.id,
+      action: 'project_advisors.ai_recommend',
+      targetType: 'student_group',
+      targetId: groupId,
+      remoteAddress: actor.remoteAddress,
+      metadata: {
+        recommendedAdvisorUserId: recommended?.userId ?? null,
+        modelName: ranking.modelName,
+      },
+    })
+  })
+
+  return {
+    groupId,
+    projectTitle: project.title,
+    modelName: ranking.modelName,
+    notice: 'AI advisor recommendations are advisory. Accept to assign the advisor or reject to choose another.',
+    recommended,
+    candidates: enriched.slice(0, 5),
+  }
+}
+
+export async function recommendAdvisorsBatch(filters, actor) {
+  const departmentId = assertDepartmentAccess(actor, filters.departmentId)
+  const groups = await repository.listDepartmentGroups(pool, departmentId)
+  const approvedUnassigned = groups.filter(
+    (group) => group.isActive && group.submissionStatus === 'approved' && !group.advisorUserId,
+  )
+  const projects = approvedUnassigned.map((group) => ({
+    groupId: group.id,
+    groupName: group.name,
+    submissionId: group.submissionId,
+    title: group.title,
+    description: group.description,
+  }))
+  if (!projects.length) {
+    return {
+      modelName: null,
+      notice: 'All approved groups already have an assigned advisor.',
+      recommendations: [],
+    }
+  }
+
+  const [candidates, workloadLimits, rules, ranking] = await Promise.all([
+    repository.listAdvisorCandidates(pool, departmentId),
+    repository.listAdvisorWorkloadLimits(pool, departmentId),
+    getRules(pool, departmentId),
+    rankAdvisorCandidatesForProjects(departmentId, projects),
+  ])
+  const deptCap = rules?.grouping?.maxAdvisorGroups ?? null
+  const simulatedLoad = new Map(candidates.map((c) => [c.userId, Number(c.activeWorkload ?? 0)]))
+
+  const recommendations = projects.map((project) => {
+    const scores = ranking.scoresByGroup.get(project.groupId) ?? new Map()
+    const eligibleCandidates = candidates.filter((advisor) => {
+      const limit = Number(deptCap ?? workloadLimits.get(advisor.userId) ?? 5)
+      return (simulatedLoad.get(advisor.userId) ?? 0) < limit
+    })
+    const ranked = eligibleCandidates
+      .map((advisor) => ({
+        userId: advisor.userId,
+        fullName: advisor.fullName,
+        title: advisor.title,
+        specialization: advisor.specialization,
+        interests: advisor.interests,
+        similarity: scores.get(advisor.userId) ?? 0,
+        activeWorkload: simulatedLoad.get(advisor.userId) ?? 0,
+        maxGroups: Number(deptCap ?? workloadLimits.get(advisor.userId) ?? 5),
+      }))
+      .sort((a, b) => (
+        b.similarity - a.similarity
+        || a.activeWorkload - b.activeWorkload
+        || a.fullName.localeCompare(b.fullName)
+      ))
+
+    const top = ranked[0] ?? null
+    if (top) {
+      simulatedLoad.set(top.userId, (simulatedLoad.get(top.userId) ?? 0) + 1)
+    }
+    return {
+      groupId: project.groupId,
+      groupName: project.groupName,
+      projectTitle: project.title,
+      recommended: top,
+      alternatives: ranked.slice(1, 4),
+    }
+  })
+
+  return {
+    modelName: ranking.modelName,
+    notice: 'Review each AI advisor recommendation and click Accept or Reject.',
+    recommendations,
+  }
+}
+
+export async function rejectAdvisorRecommendation(groupId, body, filters, actor) {
+  const departmentId = assertDepartmentAccess(actor, filters.departmentId)
+  const group = await repository.findGroupForDepartment(pool, groupId, departmentId)
+  if (!group || !group.isActive) throw new HttpError(404, 'Active project group not found')
+
+  await withTransaction(pool, async (connection) => {
+    await recordAudit(connection, {
+      userId: actor.id,
+      action: 'project_advisors.ai_recommendation_rejected',
+      targetType: 'student_group',
+      targetId: groupId,
+      remoteAddress: actor.remoteAddress,
+      metadata: {
+        departmentId,
+        recommendedUserIds: body.recommendedUserIds ?? [],
+        reason: body.reason || null,
+      },
+    })
+  })
+  return { groupId, rejected: true }
 }
 
 export async function automaticallyAssignAdvisors(filters, actor) {
@@ -1388,7 +1511,7 @@ export async function cancelDefense(scheduleId, filters, actor) {
   return { id: scheduleId, status: 'cancelled' }
 }
 
-export async function assignExaminersManually(scheduleId, examinerUserIds, filters, actor) {
+export async function assignExaminersManually(scheduleId, examinerUserIds, filters, actor, method = 'manual') {
   const departmentId = assertDepartmentAccess(actor, filters.departmentId)
   await withTransaction(pool, async (connection) => {
     const schedule = await repository.findDefenseSchedule(connection, scheduleId, departmentId, true)
@@ -1413,19 +1536,132 @@ export async function assignExaminersManually(scheduleId, examinerUserIds, filte
         id: randomUUID(),
         scheduleId,
         examinerUserId,
-        method: 'manual',
+        method,
         assignedBy: actor.id,
       })
     }
+    await notifyUsers(connection, examinerUserIds, {
+      category: 'defense',
+      title: 'Assigned to defense evaluation',
+      message: `You have been assigned as an examiner for a ${schedule.defenseType} defense on ${new Date(schedule.scheduledAt).toLocaleString()}.`,
+      link: '/examiner/defenses',
+    })
+    await notifyGroupStudents(connection, schedule.groupId, {
+      category: 'defense',
+      title: 'Defense examiners assigned',
+      message: `Examiners have been assigned to your ${schedule.defenseType} defense.`,
+      link: '/student/project/defense',
+    })
     await recordAudit(connection, {
       userId: actor.id,
-      action: 'defense_examiners.manual_assign',
+      action: method === 'ai' ? 'defense_examiners.ai_accept' : 'defense_examiners.manual_assign',
       targetType: 'defense_schedule',
       targetId: scheduleId,
       remoteAddress: actor.remoteAddress,
-      metadata: { examinerUserIds },
+      metadata: { examinerUserIds, method },
     })
   })
+}
+
+export async function recommendExaminersWithAi(scheduleId, filters, actor) {
+  const departmentId = assertDepartmentAccess(actor, filters.departmentId)
+  const [schedule, allCandidates] = await Promise.all([
+    repository.findDefenseSchedule(pool, scheduleId, departmentId),
+    repository.listExaminerCandidates(pool, departmentId),
+  ])
+  if (!schedule || schedule.status !== 'scheduled') throw new HttpError(404, 'Scheduled defense not found')
+  const advisorIds = await repository.listGroupAdvisorIdentifiers(pool, schedule.groupId)
+  const candidates = allCandidates.filter(
+    (candidate) => !advisorIds.userIds.has(candidate.userId) && !advisorIds.emails.has(candidate.email),
+  )
+  const examinerCount = schedule.defenseType === 'final' ? 2 : 1
+  if (candidates.length < examinerCount) {
+    throw new HttpError(
+      409,
+      `At least ${examinerCount} eligible active examiners (who do not advise this group) are required`,
+    )
+  }
+  const project = await repository.getApprovedProjectText(pool, schedule.groupId)
+  if (!project) throw new HttpError(409, 'The project title must be approved before examiner recommendation')
+  const items = [
+    { id: 'project', text: `${project.title}\n${project.description}` },
+    ...candidates.map((candidate) => ({
+      id: candidate.userId,
+      text: `${candidate.title} ${candidate.specialization} ${candidate.interests}`.trim()
+        || 'Graduation project examiner',
+    })),
+  ]
+  const analysis = await analyzeSimilarity(
+    items,
+    candidates.map((candidate) => ({ leftId: 'project', rightId: candidate.userId })),
+  )
+  const scores = new Map(analysis.scores.map((entry) => [entry.rightId, entry.score]))
+  const ranked = candidates
+    .map((candidate) => ({
+      userId: candidate.userId,
+      fullName: candidate.fullName,
+      title: candidate.title,
+      specialization: candidate.specialization,
+      interests: candidate.interests,
+      activeWorkload: Number(candidate.activeWorkload ?? 0),
+      similarity: scores.get(candidate.userId) ?? 0,
+    }))
+    .sort((left, right) => (
+      right.similarity - left.similarity
+      || left.activeWorkload - right.activeWorkload
+      || left.fullName.localeCompare(right.fullName)
+    ))
+
+  const recommended = ranked.slice(0, examinerCount)
+  if (recommended.length !== examinerCount) {
+    throw new HttpError(502, 'Could not rank enough active examiners for this defense')
+  }
+
+  await withTransaction(pool, async (connection) => {
+    await recordAudit(connection, {
+      userId: actor.id,
+      action: 'defense_examiners.ai_recommend',
+      targetType: 'defense_schedule',
+      targetId: scheduleId,
+      remoteAddress: actor.remoteAddress,
+      metadata: {
+        recommendedExaminerUserIds: recommended.map(({ userId }) => userId),
+        modelName: analysis.modelName,
+      },
+    })
+  })
+
+  return {
+    scheduleId,
+    defenseType: schedule.defenseType,
+    requiredCount: examinerCount,
+    modelName: analysis.modelName,
+    notice: 'AI examiner recommendations exclude the project advisor (BR-4). Accept to assign or reject to pick manually.',
+    recommended,
+    candidates: ranked,
+  }
+}
+
+export async function rejectExaminerRecommendation(scheduleId, body, filters, actor) {
+  const departmentId = assertDepartmentAccess(actor, filters.departmentId)
+  const schedule = await repository.findDefenseSchedule(pool, scheduleId, departmentId)
+  if (!schedule || schedule.status !== 'scheduled') throw new HttpError(404, 'Scheduled defense not found')
+
+  await withTransaction(pool, async (connection) => {
+    await recordAudit(connection, {
+      userId: actor.id,
+      action: 'defense_examiners.ai_recommendation_rejected',
+      targetType: 'defense_schedule',
+      targetId: scheduleId,
+      remoteAddress: actor.remoteAddress,
+      metadata: {
+        departmentId,
+        recommendedUserIds: body.recommendedUserIds ?? [],
+        reason: body.reason || null,
+      },
+    })
+  })
+  return { scheduleId, rejected: true }
 }
 
 export async function assignExaminerWithAi(scheduleId, filters, actor) {

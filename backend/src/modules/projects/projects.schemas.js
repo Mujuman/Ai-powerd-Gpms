@@ -56,6 +56,13 @@ export const updateAdvisorWorkloadSchema = z.object({
 export const assignAdvisorSchema = z.object({
   departmentId: uuid.optional(),
   advisorUserId: uuid,
+  assignmentMethod: z.enum(['manual', 'ai']).optional().default('manual'),
+}).strict()
+
+export const rejectRecommendationSchema = z.object({
+  departmentId: uuid.optional(),
+  recommendedUserIds: z.array(uuid).min(1).max(20).optional(),
+  reason: z.string().trim().max(1000).optional().default(''),
 }).strict()
 
 export const respondAdvisorAssignmentSchema = z.object({
@@ -86,6 +93,7 @@ export const updateDefenseSchema = z.object({
 export const assignExaminersSchema = z.object({
   departmentId: uuid.optional(),
   examinerUserIds: z.array(uuid).min(1).max(20),
+  assignmentMethod: z.enum(['manual', 'ai']).optional().default('manual'),
 }).strict().refine(
   (value) => new Set(value.examinerUserIds).size === value.examinerUserIds.length,
   { path: ['examinerUserIds'], message: 'Examiner IDs must be unique' },
