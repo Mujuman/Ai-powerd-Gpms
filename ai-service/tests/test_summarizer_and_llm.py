@@ -118,6 +118,22 @@ class LlmAndSummarizerTests(unittest.TestCase):
         self.assertEqual(status_resp["status"], "Completed")
         self.assertEqual(status_resp["result"]["summary"], "Done abstract")
 
+    def test_grammar_check_heuristic_fallback(self):
+        from app.grammar import GrammarCheckRequest, check_grammar
+
+        req = GrammarCheckRequest(text="This is is a sample  text with repeated word.")
+        original_import = __builtins__["__import__"] if isinstance(__builtins__, dict) else __builtins__.__import__
+
+        def block_lt(name, *args, **kwargs):
+            if name == "language_tool_python":
+                raise ImportError("no javahome")
+            return original_import(name, *args, **kwargs)
+
+        with patch("builtins.__import__", side_effect=block_lt):
+            res = check_grammar(req)
+        self.assertEqual(res["engine"], "heuristic-grammar-baseline")
+        self.assertGreaterEqual(res["issueCount"], 2)
+
 
 if __name__ == "__main__":
     unittest.main()
