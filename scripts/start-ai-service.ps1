@@ -7,23 +7,44 @@ if (-not (Test-Path $envFile)) {
   throw 'backend\.env is missing. Configure AI_SERVICE_TOKEN before starting the AI service.'
 }
 
+function Read-EnvValue {
+  param(
+    [Parameter(Mandatory = $true)][string]$FilePath,
+    [Parameter(Mandatory = $true)][string]$Key
+  )
+
+  $line = Get-Content $FilePath |
+    Where-Object { $_ -match "^\s*$([regex]::Escape($Key))\s*=" } |
+    Select-Object -Last 1
+  if ($line -match "^\s*$([regex]::Escape($Key))\s*=\s*(.*)$") {
+    $value = $Matches[1].Trim()
+    if (($value.StartsWith('"') -and $value.EndsWith('"')) -or
+        ($value.StartsWith("'") -and $value.EndsWith("'"))) {
+      $value = $value.Substring(1, $value.Length - 2)
+    }
+    return $value
+  }
+  return $null
+}
+
 $token = $env:AI_SERVICE_TOKEN
 if ([string]::IsNullOrWhiteSpace($token)) {
-  $tokenLine = Get-Content $envFile |
-    Where-Object { $_ -match '^\s*AI_SERVICE_TOKEN\s*=' } |
-    Select-Object -Last 1
-  if ($tokenLine -match '^\s*AI_SERVICE_TOKEN\s*=\s*(.*)$') {
-    $token = $Matches[1].Trim()
-    if (($token.StartsWith('"') -and $token.EndsWith('"')) -or
-        ($token.StartsWith("'") -and $token.EndsWith("'"))) {
-      $token = $token.Substring(1, $token.Length - 2)
-    }
-  }
+  $token = Read-EnvValue -FilePath $envFile -Key 'AI_SERVICE_TOKEN'
 }
 
 if ([string]::IsNullOrWhiteSpace($token) -or
     $token -eq 'replace-with-a-separate-random-internal-token') {
   throw 'AI_SERVICE_TOKEN is missing or still has its placeholder value in backend\.env.'
+}
+
+foreach ($optionalKey in @('OLLAMA_URL', 'OLLAMA_MODEL', 'REDIS_URL', 'AI_EMBEDDING_MODEL')) {
+  $currentVal = [Environment]::GetEnvironmentVariable($optionalKey)
+  if ([string]::IsNullOrWhiteSpace($currentVal)) {
+    $fromFile = Read-EnvValue -FilePath $envFile -Key $optionalKey
+    if (-not [string]::IsNullOrWhiteSpace($fromFile)) {
+      [Environment]::SetEnvironmentVariable($optionalKey, $fromFile, 'Process')
+    }
+  }
 }
 
 $python = Join-Path $aiServicePath '.venv\Scripts\python.exe'

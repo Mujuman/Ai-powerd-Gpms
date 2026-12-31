@@ -54,10 +54,16 @@ export default function StaffPage() {
         })).data.data
       }
       if (action === 'update' || action === 'active') {
-        const { id, role, changes } = values
-        return (await api.patch(`/projects/staff/${id}`, changes, {
+        const { id, role, changes, maxGroups } = values
+        const res = (await api.patch(`/projects/staff/${id}`, changes, {
           params: { departmentId, role },
         })).data.data
+        if (role === 'academic_advisor' && maxGroups !== undefined && maxGroups !== '') {
+          await api.patch(`/projects/staff/${id}/workload-limit`, {
+            maxGroups: Number(maxGroups),
+          }, { params: { departmentId } })
+        }
+        return res
       }
       if (action === 'delete') {
         return (await api.delete(`/projects/staff/${values.id}`, {
@@ -105,6 +111,7 @@ export default function StaffPage() {
       action: 'update',
       id: editingStaff.id,
       role: editingStaff.role,
+      maxGroups: editingStaff.maxGroups,
       changes: {
         fullName: editingStaff.fullName,
         specialization: editingStaff.specialization || null,
@@ -294,7 +301,11 @@ export default function StaffPage() {
                           <td>{member.role === 'academic_advisor' ? 'Advisor' : 'Examiner'}</td>
                           <td>{member.specialization || '—'}</td>
                           <td>{member.interests || 'Not provided'}</td>
-                          <td>{member.activeWorkload}</td>
+                          <td>
+                            {member.role === 'academic_advisor'
+                              ? `${member.activeWorkload} / ${member.maxGroups ?? 5}`
+                              : member.activeWorkload}
+                          </td>
                           <td>
                             <span className={member.isActive ? 'status-active' : 'status-inactive'}>
                               {member.isActive ? 'Active' : 'Inactive'}
@@ -360,6 +371,14 @@ export default function StaffPage() {
                         value={editingStaff.interests ?? ''}
                         onChange={(event) => setEditingStaff({ ...editingStaff, interests: event.target.value })} />
                     </label>
+                    {editingStaff.role === 'academic_advisor' && (
+                      <label className="form-field">
+                        <span className="form-label">Max active groups limit</span>
+                        <input className="form-input" type="number" min={1} max={50} required
+                          value={editingStaff.maxGroups ?? 5}
+                          onChange={(event) => setEditingStaff({ ...editingStaff, maxGroups: event.target.value })} />
+                      </label>
+                    )}
                   </div>
                   <div className="modal-actions">
                     <button type="button" className="btn-secondary" disabled={staffMutation.isPending}

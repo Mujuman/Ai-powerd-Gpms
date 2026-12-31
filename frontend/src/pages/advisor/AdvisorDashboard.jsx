@@ -6,33 +6,36 @@ import api from '../../lib/api'
 
 const WORK_AREAS = [
   {
-    title: 'Assigned students',
-    description: 'View your project groups and the students assigned to your supervision.',
+    title: 'Assigned students & approvals',
+    description: 'View assigned project groups, accept or decline supervision assignments, and submit advisor marks.',
     icon: UsersRound,
     status: 'Available',
     to: '/advisor/projects',
-    tasks: ['Review assigned groups', 'Communicate with students'],
+    tasks: ['Accept or decline new assignments', 'Submit advisor assessments'],
   },
   {
-    title: 'Project documents',
-    description: 'Review proposals, research documents, and implementation progress.',
+    title: 'Document review & AI summary',
+    description: 'Review proposals, research, implementation, and final reports with template checks, AI summaries, diffs, and feedback items.',
     icon: FileText,
-    status: 'Coming soon',
-    tasks: ['Provide document feedback', 'Track revisions and milestones'],
+    status: 'Available',
+    to: '/advisor/documents',
+    tasks: ['Inspect template & grammar reports', 'Summarize documents & compare versions'],
   },
   {
-    title: 'Project decisions',
-    description: 'Review project titles and advise on project direction.',
+    title: 'Advisor feedback items',
+    description: 'Create structured feedback items and verify student revisions through Open, Addressed, and Accepted statuses.',
     icon: ClipboardCheck,
-    status: 'Coming soon',
-    tasks: ['Review proposed titles', 'Recommend revisions'],
+    status: 'Available',
+    to: '/advisor/documents',
+    tasks: ['Track revision items', 'Accept completed changes'],
   },
   {
-    title: 'Assessments',
-    description: 'Submit advisor assessments and communicate the outcome to students.',
+    title: 'Student project chat',
+    description: 'Communicate directly with your assigned project groups.',
     icon: MessageSquareText,
-    status: 'Coming soon',
-    tasks: ['Record advisor feedback', 'Submit project assessments'],
+    status: 'Available',
+    to: '/advisor/chat',
+    tasks: ['Reply to student questions', 'Coordinate milestone meetings'],
   },
 ]
 
@@ -45,12 +48,12 @@ export default function AdvisorDashboard() {
   const projects = projectsQuery.data ?? []
   const groupCount = projects.length
   const memberCount = projects.reduce((total, project) => total + (project.members?.length ?? 0), 0)
-  const submittedCount = projects.filter((project) => project.submissionStatus === 'submitted').length
+  const pendingResponseCount = projects.filter((project) => project.assignmentStatus === 'pending').length
   const approvedCount = projects.filter((project) => project.submissionStatus === 'approved').length
   const statistics = [
     { label: 'Assigned groups', value: groupCount, description: 'Active groups under your supervision', icon: UsersRound },
     { label: 'Students', value: memberCount, description: 'Students in your assigned groups', icon: UsersRound },
-    { label: 'Awaiting review', value: submittedCount, description: 'Group proposals awaiting a decision', icon: FileText },
+    { label: 'Pending acceptance', value: pendingResponseCount, description: 'Assignments awaiting your confirmation', icon: FileText },
     { label: 'Approved proposals', value: approvedCount, description: 'Groups with approved proposals', icon: FileCheck2 },
   ]
 
@@ -60,7 +63,7 @@ export default function AdvisorDashboard() {
       eyebrow="Advisor workspace"
       summary="Support your students from project planning through final submission."
       workAreas={WORK_AREAS}
-      footer="Your currently assigned project groups and student members are available in the assigned projects workspace."
+      footer="Assigned project groups, AI document summaries, template reports, version comparisons, and student chat are available."
       statistics={statistics}
       statisticsLoading={projectsQuery.isLoading}
       statisticsError={projectsQuery.isError}

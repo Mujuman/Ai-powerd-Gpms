@@ -69,8 +69,9 @@ export async function listStudentGroups(connection, studentUserId) {
 
 export async function listAdvisorProjects(connection, advisorUserId) {
   const [rows] = await connection.execute(
-    `SELECT g.id AS groupId, g.name AS groupName, d.name AS departmentName,
-            g.leader_user_id AS leaderUserId,
+    `SELECT g.id AS groupId, g.name AS groupName, g.department_id AS departmentId,
+            d.name AS departmentName, g.leader_user_id AS leaderUserId,
+            aa.response_status AS assignmentStatus, aa.response_note AS assignmentResponseNote,
             ps.title, ps.description, ps.status AS submissionStatus,
             ps.review_note AS reviewNote
        FROM project_advisor_assignments aa
@@ -260,6 +261,14 @@ export async function withdrawSubmission(connection, submissionId, withdrawnBy) 
   )
 }
 
+export async function deleteUnassignedSubmission(connection, submissionId) {
+  const [result] = await connection.execute(
+    'DELETE FROM project_submissions WHERE id = ?',
+    [submissionId],
+  )
+  return result.affectedRows > 0
+}
+
 export async function listSubmissions(connection, departmentId, status) {
   const params = [departmentId]
   const statusFilter = status ? 'AND ps.status = ?' : ''
@@ -297,6 +306,8 @@ export async function listDepartmentGroups(connection, departmentId) {
               WHERE aa.group_id = g.id AND aa.is_active = TRUE LIMIT 1) AS advisorUserId,
             (SELECT aa.assignment_method FROM project_advisor_assignments aa
               WHERE aa.group_id = g.id AND aa.is_active = TRUE LIMIT 1) AS advisorAssignmentMethod,
+            (SELECT aa.response_status FROM project_advisor_assignments aa
+              WHERE aa.group_id = g.id AND aa.is_active = TRUE LIMIT 1) AS advisorResponseStatus,
             (SELECT u.full_name FROM project_advisor_assignments aa
               JOIN users u ON u.id = aa.advisor_user_id
               WHERE aa.group_id = g.id AND aa.is_active = TRUE LIMIT 1) AS advisorName,
@@ -371,7 +382,7 @@ export async function listDepartmentStaff(connection, departmentId, role) {
     ? 'LEFT JOIN advisor_profiles ap ON ap.user_id = u.id'
     : 'LEFT JOIN examiner_profiles ep ON ep.user_id = u.id'
   const profileFields = role === 'academic_advisor'
-    ? 'ap.title, ap.specialization, ap.interests'
+    ? 'ap.title, ap.specialization, ap.interests, ap.max_groups AS maxGroups'
     : 'ep.title, ep.specialization, ep.interests'
   const workload = role === 'academic_advisor'
     ? `(SELECT COUNT(*) FROM project_advisor_assignments aa
@@ -526,11 +537,50 @@ export async function endAdvisorAssignment(connection, assignmentId) {
   )
 }
 
+export async function respondAdvisorAssignment(connection, assignmentId, decision, note) {
+  if (decision === 'rejected') {
+    await connection.execute(
+      `UPDATE project_advisor_assignments
+          SET is_active = FALSE, response_status = 'rejected', response_note = ?,
+              responded_at = CURRENT_TIMESTAMP(3), ended_at = CURRENT_TIMESTAMP(3)
+        WHERE id = ?`,
+      [note || null, assignmentId],
+    )
+    return
+  }
+  await connection.execute(
+    `UPDATE project_advisor_assignments
+        SET response_status = 'accepted', response_note = ?,
+            responded_at = CURRENT_TIMESTAMP(3)
+      WHERE id = ?`,
+    [note || null, assignmentId],
+  )
+}
+
+export async function listAdvisorWorkloadLimits(connection, departmentId) {
+  const [rows] = await connection.execute(
+    `SELECT u.id AS userId, ap.max_groups AS maxGroups
+       FROM user_department_assignments uda
+       JOIN users u ON u.id = uda.user_id
+       JOIN advisor_profiles ap ON ap.user_id = u.id
+      WHERE uda.department_id = ? AND uda.is_active = TRUE`,
+    [departmentId],
+  )
+  return new Map(rows.map((row) => [row.userId, Number(row.maxGroups ?? 5)]))
+}
+
+export async function updateAdvisorMaxGroups(connection, userId, maxGroups) {
+  await connection.execute(
+    'UPDATE advisor_profiles SET max_groups = ? WHERE user_id = ?',
+    [maxGroups, userId],
+  )
+}
+
 export async function createAdvisorAssignment(connection, assignment) {
   await connection.execute(
     `INSERT INTO project_advisor_assignments
-       (id, group_id, advisor_user_id, assignment_method, assigned_by)
-     VALUES (?, ?, ?, ?, ?)`,
+       (id, group_id, advisor_user_id, assignment_method, response_status, assigned_by)
+     VALUES (?, ?, ?, ?, 'pending', ?)`,
     [assignment.id, assignment.groupId, assignment.advisorUserId,
       assignment.method, assignment.assignedBy],
   )
@@ -540,7 +590,7 @@ export async function findDefenseSchedule(connection, scheduleId, departmentId, 
   const [rows] = await connection.execute(
     `SELECT id, group_id AS groupId, department_id AS departmentId,
             defense_type AS defenseType, scheduled_at AS scheduledAt,
-            venue, notes, status
+            venue, chairperson_name AS chairpersonName, notes, status
        FROM defense_schedules
       WHERE id = ? AND department_id = ? LIMIT 1${lock ? ' FOR UPDATE' : ''}`,
     [scheduleId, departmentId],
@@ -552,7 +602,7 @@ export async function listDefenseSchedules(connection, departmentId) {
   const [rows] = await connection.execute(
     `SELECT ds.id, ds.group_id AS groupId, g.name AS groupName,
             ps.title, ds.defense_type AS defenseType, ds.scheduled_at AS scheduledAt,
-            ds.venue, ds.notes, ds.status
+            ds.venue, ds.chairperson_name AS chairpersonName, ds.notes, ds.status
        FROM defense_schedules ds
        JOIN student_groups g ON g.id = ds.group_id
        LEFT JOIN project_submissions ps ON ps.group_id = g.id
@@ -589,10 +639,11 @@ export async function listDefenseSchedules(connection, departmentId) {
 export async function createDefenseSchedule(connection, schedule) {
   await connection.execute(
     `INSERT INTO defense_schedules
-       (id, department_id, group_id, defense_type, scheduled_at, venue, notes, created_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, department_id, group_id, defense_type, scheduled_at, venue, chairperson_name, notes, created_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [schedule.id, schedule.departmentId, schedule.groupId, schedule.defenseType,
-      schedule.scheduledAt, schedule.venue, schedule.notes || null, schedule.createdBy],
+      schedule.scheduledAt, schedule.venue, schedule.chairpersonName || null,
+      schedule.notes || null, schedule.createdBy],
   )
 }
 
@@ -602,6 +653,7 @@ export async function updateDefenseSchedule(connection, scheduleId, changes) {
   for (const [key, column] of Object.entries({
     scheduledAt: 'scheduled_at',
     venue: 'venue',
+    chairpersonName: 'chairperson_name',
     notes: 'notes',
   })) {
     if (changes[key] !== undefined) {
@@ -618,9 +670,38 @@ export async function setDefenseStatus(connection, scheduleId, status) {
   await connection.execute('UPDATE defense_schedules SET status = ? WHERE id = ?', [status, scheduleId])
 }
 
+export async function isGroupAdvisor(connection, groupId, userId) {
+  const [rows] = await connection.execute(
+    `SELECT 1
+       FROM project_advisor_assignments paa
+       JOIN users adv ON adv.id = paa.advisor_user_id
+       JOIN users target ON target.id = ?
+      WHERE paa.group_id = ?
+        AND paa.response_status <> 'rejected'
+        AND (paa.advisor_user_id = ? OR LOWER(adv.email) = LOWER(target.email))
+      LIMIT 1`,
+    [userId, groupId, userId],
+  )
+  return Boolean(rows[0])
+}
+
+export async function listGroupAdvisorIdentifiers(connection, groupId) {
+  const [rows] = await connection.execute(
+    `SELECT paa.advisor_user_id AS userId, LOWER(u.email) AS email
+       FROM project_advisor_assignments paa
+       JOIN users u ON u.id = paa.advisor_user_id
+      WHERE paa.group_id = ? AND paa.response_status <> 'rejected'`,
+    [groupId],
+  )
+  return {
+    userIds: new Set(rows.map((r) => r.userId)),
+    emails: new Set(rows.map((r) => r.email)),
+  }
+}
+
 export async function listExaminerCandidates(connection, departmentId) {
   const [rows] = await connection.execute(
-    `SELECT u.id AS userId, u.full_name AS fullName,
+    `SELECT u.id AS userId, LOWER(u.email) AS email, u.full_name AS fullName,
             COALESCE(ep.specialization, '') AS specialization,
             COALESCE(ep.title, '') AS title,
             COALESCE(ep.interests, '') AS interests,
@@ -696,7 +777,8 @@ export async function listExaminerDefenses(connection, examinerUserId) {
   const [rows] = await connection.execute(
     `SELECT ds.id AS scheduleId, ds.group_id AS groupId, g.name AS groupName,
             d.name AS departmentName, ps.title, ds.defense_type AS defenseType,
-            ds.scheduled_at AS scheduledAt, ds.venue, ds.notes, ds.status,
+            ds.scheduled_at AS scheduledAt, ds.venue, ds.chairperson_name AS chairpersonName,
+            ds.notes, ds.status,
             de.assignment_method AS assignmentMethod,
             de.is_chairperson AS isChairperson,
             da.outcome, da.comments, da.student_grades_json AS studentGrades,
@@ -804,4 +886,116 @@ export async function getDepartmentReport(connection, departmentId) {
 
 export async function getStudentGroupsForDepartment(connection, departmentId) {
   return listDepartmentGroups(connection, departmentId)
+}
+
+export async function listApprovedFinalResults(connection, departmentId) {
+  const [rows] = await connection.execute(
+    `SELECT pfr.id, pfr.group_id AS groupId, pfr.student_user_id AS studentUserId,
+            pfr.advisor_mark AS advisorMark, pfr.examiner1_mark AS examiner1Mark,
+            pfr.examiner2_mark AS examiner2Mark, pfr.total_mark AS totalMark,
+            pfr.status, pfr.is_locked AS isLocked,
+            pfr.approved_at AS approvedAt, approver.full_name AS approvedByName,
+            pfr.last_modified_at AS lastModifiedAt, modifier.full_name AS lastModifiedByName,
+            pfr.modification_reason AS modificationReason
+       FROM project_final_results pfr
+       LEFT JOIN users approver ON approver.id = pfr.approved_by
+       LEFT JOIN users modifier ON modifier.id = pfr.last_modified_by
+      WHERE pfr.department_id = ?`,
+    [departmentId],
+  )
+  return rows.map((row) => ({
+    ...row,
+    isLocked: Boolean(row.isLocked),
+    advisorMark: row.advisorMark == null ? null : Number(row.advisorMark),
+    examiner1Mark: row.examiner1Mark == null ? null : Number(row.examiner1Mark),
+    examiner2Mark: row.examiner2Mark == null ? null : Number(row.examiner2Mark),
+    totalMark: row.totalMark == null ? null : Number(row.totalMark),
+  }))
+}
+
+export async function isAnyStudentResultLocked(connection, groupId, studentUserIds = []) {
+  if (!studentUserIds.length) {
+    const [rows] = await connection.execute(
+      'SELECT 1 FROM project_final_results WHERE group_id = ? AND is_locked = TRUE LIMIT 1',
+      [groupId],
+    )
+    return Boolean(rows[0])
+  }
+  const placeholders = studentUserIds.map(() => '?').join(', ')
+  const [rows] = await connection.execute(
+    `SELECT 1 FROM project_final_results
+      WHERE group_id = ? AND student_user_id IN (${placeholders}) AND is_locked = TRUE
+      LIMIT 1`,
+    [groupId, ...studentUserIds],
+  )
+  return Boolean(rows[0])
+}
+
+export async function findFinalResult(connection, groupId, studentUserId, lock = false) {
+  const [rows] = await connection.execute(
+    `SELECT id, department_id AS departmentId, group_id AS groupId,
+            student_user_id AS studentUserId,
+            advisor_mark AS advisorMark, examiner1_mark AS examiner1Mark,
+            examiner2_mark AS examiner2Mark, total_mark AS totalMark,
+            status, is_locked AS isLocked, approved_at AS approvedAt,
+            modification_reason AS modificationReason
+       FROM project_final_results
+      WHERE group_id = ? AND student_user_id = ?
+      LIMIT 1${lock ? ' FOR UPDATE' : ''}`,
+    [groupId, studentUserId],
+  )
+  return rows[0] ?? null
+}
+
+export async function upsertApprovedFinalResult(connection, record) {
+  await connection.execute(
+    `INSERT INTO project_final_results
+       (id, department_id, group_id, student_user_id, advisor_mark,
+        examiner1_mark, examiner2_mark, total_mark, status, is_locked, approved_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'locked', TRUE, ?)
+     ON DUPLICATE KEY UPDATE
+       advisor_mark = VALUES(advisor_mark),
+       examiner1_mark = VALUES(examiner1_mark),
+       examiner2_mark = VALUES(examiner2_mark),
+       total_mark = VALUES(total_mark),
+       status = 'locked',
+       is_locked = TRUE,
+       approved_by = VALUES(approved_by),
+       approved_at = CURRENT_TIMESTAMP(3)`,
+    [
+      record.id,
+      record.departmentId,
+      record.groupId,
+      record.studentUserId,
+      record.advisorMark,
+      record.examiner1Mark,
+      record.examiner2Mark,
+      record.totalMark,
+      record.approvedBy,
+    ],
+  )
+}
+
+export async function updateLockedFinalResult(connection, groupId, studentUserId, record) {
+  await connection.execute(
+    `UPDATE project_final_results
+        SET advisor_mark = ?,
+            examiner1_mark = ?,
+            examiner2_mark = ?,
+            total_mark = ?,
+            last_modified_by = ?,
+            last_modified_at = CURRENT_TIMESTAMP(3),
+            modification_reason = ?
+      WHERE group_id = ? AND student_user_id = ?`,
+    [
+      record.advisorMark,
+      record.examiner1Mark,
+      record.examiner2Mark,
+      record.totalMark,
+      record.modifiedBy,
+      record.reason,
+      groupId,
+      studentUserId,
+    ],
+  )
 }

@@ -9,7 +9,7 @@ function parseJson(value, fallback) {
 
 export async function findActiveGroup(connection, groupId) {
   const [rows] = await connection.execute(
-    `SELECT id, department_id AS departmentId
+    `SELECT id, department_id AS departmentId, name
        FROM student_groups
       WHERE id = ? AND is_active = TRUE
       LIMIT 1`,
@@ -38,6 +38,17 @@ export async function isAssignedAdvisor(connection, groupId, advisorUserId) {
     [groupId, advisorUserId],
   )
   return Boolean(rows[0])
+}
+
+export async function getActiveAdvisorId(connection, groupId) {
+  const [rows] = await connection.execute(
+    `SELECT advisor_user_id AS advisorUserId
+       FROM project_advisor_assignments
+      WHERE group_id = ? AND is_active = TRUE
+      LIMIT 1`,
+    [groupId],
+  )
+  return rows[0]?.advisorUserId ?? null
 }
 
 export async function isAssignedExaminer(connection, groupId, examinerUserId) {
@@ -135,21 +146,59 @@ export async function listMessages(connection, groupId) {
   return rows.reverse()
 }
 
+export async function nextDocumentVersion(connection, groupId, documentCategory) {
+  const [rows] = await connection.execute(
+    `SELECT COALESCE(MAX(version), 0) + 1 AS nextVersion
+       FROM project_documents
+      WHERE group_id = ? AND document_category = ?`,
+    [groupId, documentCategory],
+  )
+  return Number(rows[0]?.nextVersion ?? 1)
+}
+
 export async function createDocument(connection, document) {
   await connection.execute(
     `INSERT INTO project_documents
-       (id, group_id, document_type, original_filename, mime_type,
-        size_bytes, storage_key, uploaded_by, review_status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    [document.id, document.groupId, document.documentType, document.originalFilename,
-      document.mimeType, document.sizeBytes, document.storageKey, document.uploadedBy,
-      document.reviewStatus],
+       (id, group_id, document_type, document_category, version, template_id,
+        template_check_status, template_report_json, word_count,
+        original_filename, mime_type, size_bytes, storage_key, uploaded_by, review_status)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      document.id,
+      document.groupId,
+      document.documentType,
+      document.documentCategory ?? document.documentType,
+      document.version ?? 1,
+      document.templateId ?? null,
+      document.templateCheckStatus ?? 'not_checked',
+      document.templateReport ? JSON.stringify(document.templateReport) : null,
+      document.wordCount ?? null,
+      document.originalFilename,
+      document.mimeType,
+      document.sizeBytes,
+      document.storageKey,
+      document.uploadedBy,
+      document.reviewStatus,
+    ],
   )
+}
+
+function mapDocumentRow(row) {
+  if (!row) return null
+  return {
+    ...row,
+    templateReport: parseJson(row.templateReport, null),
+    grammarReport: parseJson(row.grammarReport, null),
+  }
 }
 
 export async function listDocuments(connection, groupId) {
   const [rows] = await connection.execute(
     `SELECT pd.id, pd.document_type AS documentType,
+            pd.document_category AS documentCategory, pd.version,
+            pd.template_id AS templateId, pd.template_check_status AS templateCheckStatus,
+            pd.template_report_json AS templateReport, pd.grammar_report_json AS grammarReport,
+            pd.word_count AS wordCount,
             pd.original_filename AS fileName, pd.mime_type AS mimeType,
             pd.size_bytes AS sizeBytes, pd.uploaded_by AS uploadedBy,
             u.full_name AS uploaderName, pd.uploaded_at AS uploadedAt,
@@ -162,7 +211,7 @@ export async function listDocuments(connection, groupId) {
       ORDER BY pd.uploaded_at DESC, pd.id DESC`,
     [groupId],
   )
-  return rows
+  return rows.map(mapDocumentRow)
 }
 
 export async function updateCorrectionReview(connection, documentId, review) {
@@ -178,6 +227,10 @@ export async function updateCorrectionReview(connection, documentId, review) {
 export async function findDocument(connection, documentId) {
   const [rows] = await connection.execute(
     `SELECT id, group_id AS groupId, document_type AS documentType,
+            document_category AS documentCategory, version,
+            template_id AS templateId, template_check_status AS templateCheckStatus,
+            template_report_json AS templateReport, grammar_report_json AS grammarReport,
+            word_count AS wordCount,
             original_filename AS fileName, mime_type AS mimeType,
             size_bytes AS sizeBytes, storage_key AS storageKey,
             uploaded_by AS uploadedBy, uploaded_at AS uploadedAt,
@@ -188,7 +241,210 @@ export async function findDocument(connection, documentId) {
       LIMIT 1`,
     [documentId],
   )
+  return mapDocumentRow(rows[0])
+}
+
+export async function updateDocumentTemplateReport(connection, documentId, data) {
+  await connection.execute(
+    `UPDATE project_documents
+        SET template_id = ?, template_check_status = ?, template_report_json = ?, word_count = ?
+      WHERE id = ?`,
+    [
+      data.templateId ?? null,
+      data.templateCheckStatus,
+      JSON.stringify(data.templateReport),
+      data.wordCount ?? null,
+      documentId,
+    ],
+  )
+}
+
+export async function updateDocumentGrammarReport(connection, documentId, report) {
+  await connection.execute(
+    `UPDATE project_documents
+        SET grammar_report_json = ?
+      WHERE id = ?`,
+    [JSON.stringify(report), documentId],
+  )
+}
+
+export async function createAiJob(connection, job) {
+  await connection.execute(
+    `INSERT INTO document_ai_jobs
+       (id, document_id, group_id, job_type, ai_task_id, status, attempts,
+        result_json, error_message, requested_by, completed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      job.id,
+      job.documentId,
+      job.groupId,
+      job.jobType,
+      job.aiTaskId ?? null,
+      job.status ?? 'Pending',
+      job.attempts ?? 0,
+      job.result ? JSON.stringify(job.result) : null,
+      job.errorMessage ?? null,
+      job.requestedBy ?? null,
+      job.completedAt ?? null,
+    ],
+  )
+}
+
+export async function updateAiJob(connection, jobId, changes) {
+  const columns = []
+  const params = []
+  if (changes.status !== undefined) { columns.push('status = ?'); params.push(changes.status) }
+  if (changes.aiTaskId !== undefined) { columns.push('ai_task_id = ?'); params.push(changes.aiTaskId) }
+  if (changes.attempts !== undefined) { columns.push('attempts = ?'); params.push(changes.attempts) }
+  if (changes.result !== undefined) {
+    columns.push('result_json = ?')
+    params.push(changes.result ? JSON.stringify(changes.result) : null)
+  }
+  if (changes.errorMessage !== undefined) {
+    columns.push('error_message = ?')
+    params.push(changes.errorMessage ?? null)
+  }
+  if (changes.completedAt !== undefined) {
+    columns.push('completed_at = ?')
+    params.push(changes.completedAt)
+  }
+  if (!columns.length) return
+  params.push(jobId)
+  await connection.execute(`UPDATE document_ai_jobs SET ${columns.join(', ')} WHERE id = ?`, params)
+}
+
+function mapAiJobRow(row) {
+  if (!row) return null
+  return {
+    ...row,
+    result: parseJson(row.result, null),
+  }
+}
+
+export async function findAiJob(connection, jobId) {
+  const [rows] = await connection.execute(
+    `SELECT j.id, j.document_id AS documentId, j.group_id AS groupId,
+            j.job_type AS jobType, j.ai_task_id AS aiTaskId, j.status,
+            j.attempts, j.result_json AS result, j.error_message AS errorMessage,
+            j.requested_by AS requestedBy, j.created_at AS createdAt,
+            j.updated_at AS updatedAt, j.completed_at AS completedAt,
+            pd.original_filename AS fileName
+       FROM document_ai_jobs j
+       JOIN project_documents pd ON pd.id = j.document_id
+      WHERE j.id = ?
+      LIMIT 1`,
+    [jobId],
+  )
+  return mapAiJobRow(rows[0])
+}
+
+export async function listGroupAiJobs(connection, groupId) {
+  const [rows] = await connection.execute(
+    `SELECT j.id, j.document_id AS documentId, j.group_id AS groupId,
+            j.job_type AS jobType, j.ai_task_id AS aiTaskId, j.status,
+            j.attempts, j.result_json AS result, j.error_message AS errorMessage,
+            j.requested_by AS requestedBy, u.full_name AS requestedByName,
+            j.created_at AS createdAt, j.updated_at AS updatedAt,
+            j.completed_at AS completedAt, pd.original_filename AS fileName
+       FROM document_ai_jobs j
+       JOIN project_documents pd ON pd.id = j.document_id
+       LEFT JOIN users u ON u.id = j.requested_by
+      WHERE j.group_id = ?
+      ORDER BY j.created_at DESC
+      LIMIT 100`,
+    [groupId],
+  )
+  return rows.map(mapAiJobRow)
+}
+
+export async function createFeedbackItem(connection, item) {
+  await connection.execute(
+    `INSERT INTO document_feedback_items
+       (id, group_id, document_id, created_by, title, details, status)
+     VALUES (?, ?, ?, ?, ?, ?, 'open')`,
+    [item.id, item.groupId, item.documentId ?? null, item.createdBy, item.title, item.details],
+  )
+}
+
+export async function findFeedbackItem(connection, feedbackId) {
+  const [rows] = await connection.execute(
+    `SELECT fi.id, fi.group_id AS groupId, fi.document_id AS documentId,
+            fi.created_by AS createdBy, creator.full_name AS createdByName,
+            fi.title, fi.details, fi.status, fi.student_response AS studentResponse,
+            fi.addressed_by AS addressedBy, addresser.full_name AS addressedByName,
+            fi.addressed_at AS addressedAt,
+            fi.accepted_by AS acceptedBy, accepter.full_name AS acceptedByName,
+            fi.accepted_at AS acceptedAt,
+            fi.created_at AS createdAt, fi.updated_at AS updatedAt,
+            pd.original_filename AS documentName
+       FROM document_feedback_items fi
+       JOIN users creator ON creator.id = fi.created_by
+       LEFT JOIN users addresser ON addresser.id = fi.addressed_by
+       LEFT JOIN users accepter ON accepter.id = fi.accepted_by
+       LEFT JOIN project_documents pd ON pd.id = fi.document_id
+      WHERE fi.id = ?
+      LIMIT 1`,
+    [feedbackId],
+  )
   return rows[0] ?? null
+}
+
+export async function listGroupFeedbackItems(connection, groupId) {
+  const [rows] = await connection.execute(
+    `SELECT fi.id, fi.group_id AS groupId, fi.document_id AS documentId,
+            fi.created_by AS createdBy, creator.full_name AS createdByName,
+            fi.title, fi.details, fi.status, fi.student_response AS studentResponse,
+            fi.addressed_by AS addressedBy, addresser.full_name AS addressedByName,
+            fi.addressed_at AS addressedAt,
+            fi.accepted_by AS acceptedBy, accepter.full_name AS acceptedByName,
+            fi.accepted_at AS acceptedAt,
+            fi.created_at AS createdAt, fi.updated_at AS updatedAt,
+            pd.original_filename AS documentName
+       FROM document_feedback_items fi
+       JOIN users creator ON creator.id = fi.created_by
+       LEFT JOIN users addresser ON addresser.id = fi.addressed_by
+       LEFT JOIN users accepter ON accepter.id = fi.accepted_by
+       LEFT JOIN project_documents pd ON pd.id = fi.document_id
+      WHERE fi.group_id = ?
+      ORDER BY FIELD(fi.status, 'open', 'addressed', 'accepted'), fi.created_at DESC`,
+    [groupId],
+  )
+  return rows
+}
+
+export async function addressFeedbackItem(connection, feedbackId, studentUserId, studentResponse) {
+  await connection.execute(
+    `UPDATE document_feedback_items
+        SET status = 'addressed',
+            student_response = ?,
+            addressed_by = ?,
+            addressed_at = CURRENT_TIMESTAMP(3)
+      WHERE id = ?`,
+    [studentResponse, studentUserId, feedbackId],
+  )
+}
+
+export async function resolveFeedbackItem(connection, feedbackId, advisorUserId, decision, note) {
+  if (decision === 'accepted') {
+    await connection.execute(
+      `UPDATE document_feedback_items
+          SET status = 'accepted',
+              accepted_by = ?,
+              accepted_at = CURRENT_TIMESTAMP(3)
+        WHERE id = ?`,
+      [advisorUserId, feedbackId],
+    )
+    return
+  }
+  await connection.execute(
+    `UPDATE document_feedback_items
+        SET status = 'open',
+            details = CASE WHEN ? <> '' THEN CONCAT(details, '\n\n[Reopened]: ', ?) ELSE details END,
+            accepted_by = NULL,
+            accepted_at = NULL
+      WHERE id = ?`,
+    [note ?? '', note ?? '', feedbackId],
+  )
 }
 
 export async function listStudentDefenseSchedules(connection, groupIds, studentUserId) {
@@ -196,7 +452,8 @@ export async function listStudentDefenseSchedules(connection, groupIds, studentU
   const placeholders = groupIds.map(() => '?').join(', ')
   const [schedules] = await connection.execute(
     `SELECT ds.id, ds.group_id AS groupId, ds.defense_type AS defenseType,
-            ds.scheduled_at AS scheduledAt, ds.venue, ds.status, g.name AS groupName
+            ds.scheduled_at AS scheduledAt, ds.venue, ds.chairperson_name AS chairpersonName,
+            ds.status, g.name AS groupName
        FROM defense_schedules ds
        JOIN student_groups g ON g.id = ds.group_id
       WHERE ds.group_id IN (${placeholders})

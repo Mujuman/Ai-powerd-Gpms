@@ -1,18 +1,22 @@
 import { ZodError, z } from 'zod'
 import { HttpError } from '../../utils/http-error.js'
 import {
+  approveResultsSchema,
   assignAdvisorSchema,
   assignExaminersSchema,
   assignChairpersonSchema,
   createDefenseSchema,
   createStaffSchema,
   departmentQuerySchema,
+  overrideResultSchema,
+  respondAdvisorAssignmentSchema,
   reviewSubmissionSchema,
   saveAdvisorMarksSchema,
   staffQuerySchema,
   studentSubmissionSchema,
   submitAssessmentSchema,
   submissionQuerySchema,
+  updateAdvisorWorkloadSchema,
   updateDefenseSchema,
   updateStaffSchema,
 } from './projects.schemas.js'
@@ -86,6 +90,15 @@ export const projectsController = {
       })
     } catch (error) { next(error) }
   },
+  deleteUnassignedTitle: async (request, response, next) => {
+    try {
+      const groupId = parse(uuid, request.params.groupId)
+      response.json({
+        success: true,
+        data: await service.deleteUnassignedProjectTitle(groupId, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
   reviewSubmission: async (request, response, next) => {
     try {
       const submissionId = parse(uuid, request.params.submissionId)
@@ -141,6 +154,17 @@ export const projectsController = {
       })
     } catch (error) { next(error) }
   },
+  updateAdvisorWorkload: async (request, response, next) => {
+    try {
+      const userId = parse(uuid, request.params.userId)
+      const filters = parse(departmentQuerySchema, request.query)
+      const { maxGroups } = parse(updateAdvisorWorkloadSchema, request.body)
+      response.json({
+        success: true,
+        data: await service.updateAdvisorWorkloadLimit(userId, maxGroups, filters, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
   assignAdvisor: async (request, response, next) => {
     try {
       const groupId = parse(uuid, request.params.groupId)
@@ -189,6 +213,35 @@ export const projectsController = {
     try {
       const filters = parse(departmentQuerySchema, request.query)
       response.json({ success: true, data: await service.listDepartmentResults(filters, actor(request)) })
+    } catch (error) { next(error) }
+  },
+  approveDepartmentResults: async (request, response, next) => {
+    try {
+      const data = parse(approveResultsSchema, request.body)
+      response.json({ success: true, data: await service.approveDepartmentResults(data, actor(request)) })
+    } catch (error) { next(error) }
+  },
+  overrideLockedResult: async (request, response, next) => {
+    try {
+      const groupId = parse(uuid, request.params.groupId)
+      const studentUserId = parse(uuid, request.params.studentUserId)
+      const changes = parse(overrideResultSchema, request.body)
+      response.json({
+        success: true,
+        data: await service.overrideLockedResult(groupId, studentUserId, changes, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  exportDepartmentResults: async (request, response, next) => {
+    try {
+      const filters = parse(departmentQuerySchema, request.query)
+      const { buffer, filename } = await service.exportDepartmentResultsWorkbook(filters, actor(request))
+      response.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      )
+      response.setHeader('Content-Disposition', `attachment; filename="${filename}"`)
+      response.send(buffer)
     } catch (error) { next(error) }
   },
   updateDefense: async (request, response, next) => {
@@ -244,6 +297,16 @@ export const projectsController = {
   listAdvisorProjects: async (request, response, next) => {
     try {
       response.json({ success: true, data: await service.listAdvisorProjects(actor(request)) })
+    } catch (error) { next(error) }
+  },
+  respondAdvisorAssignment: async (request, response, next) => {
+    try {
+      const groupId = parse(uuid, request.params.groupId)
+      const { decision, note } = parse(respondAdvisorAssignmentSchema, request.body)
+      response.json({
+        success: true,
+        data: await service.respondToAdvisorAssignment(groupId, decision, note, actor(request)),
+      })
     } catch (error) { next(error) }
   },
   saveAdvisorMarks: async (request, response, next) => {

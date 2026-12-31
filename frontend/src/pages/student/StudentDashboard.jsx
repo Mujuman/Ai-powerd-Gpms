@@ -1,8 +1,9 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, CalendarDays, FileText, GraduationCap, MessageSquareText, UsersRound } from 'lucide-react'
+import { ArrowRight, CalendarDays, FileText, GraduationCap, Lightbulb, MessageSquareText, UsersRound } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../../contexts/AuthContext'
 import { RoleDashboard } from '../../components/RoleDashboard'
+import { StudentProgressStepper } from '../../components/ui/SharedUi'
 import api from '../../lib/api'
 
 function StudentOverviewCard({ icon: Icon, title, value, detail, to, loading, error }) {
@@ -32,28 +33,28 @@ const WORK_AREAS = [
     tasks: ['Review your student profile', 'Check your latest eligibility'],
   },
   {
+    title: 'Project title ideas',
+    description: 'Explore project-only title suggestions based on your interests, application area, and tools.',
+    icon: Lightbulb,
+    status: 'Available',
+    to: '/student/project/title-ideas',
+    tasks: ['Generate 5 distinct titles with Llama 3.2', 'Use a suggested title in your proposal'],
+  },
+  {
     title: 'Project proposal',
-    description: 'Submit a detailed proposal and see its similarity analysis and review status.',
+    description: 'Submit a detailed proposal and see its similarity class, matched titles, and review status.',
     icon: FileText,
     status: 'Available',
     to: '/student/project/proposal',
-    tasks: ['Submit or resubmit your proposal', 'Review the Department Head decision'],
-  },
-  {
-    title: 'Project title ideas',
-    description: 'Explore project-only title suggestions based on your interests, application area, and tools.',
-    icon: FileText,
-    status: 'Available',
-    to: '/student/project/title-ideas',
-    tasks: ['Enter your interests and tools', 'Use a suggested title in your proposal'],
+    tasks: ['Submit, edit, or delete before advisor assignment', 'Track approval decisions'],
   },
   {
     title: 'Project documents',
-    description: 'Upload project documents for your advisor and read their feedback.',
+    description: 'Upload proposals, research, progress, and final reports with template and grammar checks.',
     icon: FileText,
     status: 'Available',
-    to: '/student/project',
-    tasks: ['Upload project documents', 'Track review feedback'],
+    to: '/student/project/documents',
+    tasks: ['Upload project deliverables', 'Address advisor feedback items'],
   },
   {
     title: 'Advisor chat',
@@ -65,7 +66,7 @@ const WORK_AREAS = [
   },
   {
     title: 'Defense schedule',
-    description: 'Review your defense time, venue, and authorized results.',
+    description: 'Review your defense time, venue, chairperson, and authorized results.',
     icon: CalendarDays,
     status: 'Available',
     to: '/student/project/defense',
@@ -92,6 +93,12 @@ export default function StudentDashboard() {
   const groups = projectsQuery.data ?? []
   const group = groups[0]
   const project = groups.find((item) => item.submissionId) ?? group
+  const documentsQuery = useQuery({
+    queryKey: ['project-documents', group?.groupId],
+    enabled: Boolean(group?.groupId),
+    queryFn: async () => (await api.get(`/projects/groups/${group.groupId}/documents`)).data.data,
+  })
+
   const upcomingDefenses = (defensesQuery.data ?? [])
     .filter((schedule) => schedule.status === 'scheduled'
       && new Date(schedule.scheduledAt).getTime() >= Date.now())
@@ -120,8 +127,14 @@ export default function StudentDashboard() {
       eyebrow="Student workspace"
       summary="Follow your graduation-project journey and keep your academic information up to date."
       workAreas={WORK_AREAS}
-      footer="Your academic record, project proposal submission, review status, and defense schedule are available now."
+      footer="Your academic record, project proposal submission, document checks, advisor feedback, and defense schedule are available now."
     >
+      <StudentProgressStepper
+        project={project}
+        documents={documentsQuery.data ?? []}
+        defenses={defensesQuery.data ?? []}
+      />
+
       <section className="student-statistics-section" aria-labelledby="student-statistics-title">
         <h2 id="student-statistics-title" className="section-title">Your statistics</h2>
         <div className="student-overview-grid">
@@ -168,7 +181,7 @@ export default function StudentDashboard() {
             detail={upcomingDefense
               ? `Next: ${upcomingDefense.defenseType} · ${upcomingDefense.groupName} · ${defenseDate} · ${upcomingDefense.venue}`
               : defensesQuery.isError ? 'Could not load defense schedule.' : 'Scheduled defenses will appear here.'}
-            to="/student/project"
+            to="/student/project/defense"
             loading={defensesQuery.isLoading}
             error={defensesQuery.isError}
           />

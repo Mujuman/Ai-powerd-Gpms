@@ -56,7 +56,8 @@ function ExaminerDefenseCard({ schedule, assessmentMutation }) {
       </div>
       <p className="muted-copy">
         Assignment method: {schedule.assignmentMethod === 'ai' ? 'AI recommendation' : 'Manual'}
-        {schedule.isChairperson ? ' · You are the defense chairperson' : ''}
+        {schedule.chairpersonName ? ` · Chairperson: ${schedule.chairpersonName}` : ''}
+        {schedule.isChairperson ? ' · You are designated examiner chairperson' : ''}
       </p>
       {schedule.status !== 'cancelled' ? (
         <>

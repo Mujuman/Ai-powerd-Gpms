@@ -15,7 +15,7 @@ export default function ProposalDefensesPage() {
   const { departments, departmentId, setDepartmentId, enabled } = useHeadDepartmentSelection()
   const queryClient = useQueryClient()
   const [scheduleForm, setScheduleForm] = useState({
-    groupId: '', defenseType: 'proposal', scheduledAt: '', venue: '', notes: '',
+    groupId: '', defenseType: 'proposal', scheduledAt: '', venue: '', chairpersonName: '', notes: '',
   })
   const [scheduleEdit, setScheduleEdit] = useState(null)
   const [chairpersonSelections, setChairpersonSelections] = useState({})
@@ -42,6 +42,7 @@ export default function ProposalDefensesPage() {
         return (await api.patch(`/projects/defenses/${id}`, {
           scheduledAt: new Date(changes.scheduledAt).toISOString(),
           venue: changes.venue,
+          chairpersonName: changes.chairpersonName || null,
         }, { params: { departmentId } })).data.data
       }
       if (action === 'cancel-defense') {
@@ -57,7 +58,7 @@ export default function ProposalDefensesPage() {
     },
     onSuccess: (_data, variables) => {
       if (variables.action === 'create-defense') {
-        setScheduleForm({ groupId: '', defenseType: 'proposal', scheduledAt: '', venue: '', notes: '' })
+        setScheduleForm({ groupId: '', defenseType: 'proposal', scheduledAt: '', venue: '', chairpersonName: '', notes: '' })
       }
       if (variables.action === 'update-defense') setScheduleEdit(null)
       for (const key of [
@@ -114,6 +115,11 @@ export default function ProposalDefensesPage() {
               <input className="form-input" required maxLength={160} value={scheduleForm.venue}
                 onChange={(event) => setScheduleForm({ ...scheduleForm, venue: event.target.value })} />
             </label>
+            <label className="form-field"><span className="form-label">Chairperson name (session info, optional)</span>
+              <input className="form-input" maxLength={160} placeholder="No system account required"
+                value={scheduleForm.chairpersonName}
+                onChange={(event) => setScheduleForm({ ...scheduleForm, chairpersonName: event.target.value })} />
+            </label>
             <button className="btn-primary" disabled={!approvedGroups.length || mutation.isPending}>Create schedule</button>
           </form>
           <div className="table-wrapper">
@@ -131,8 +137,16 @@ export default function ProposalDefensesPage() {
                           onChange={(event) => setScheduleEdit({ ...scheduleEdit, scheduledAt: event.target.value })} />
                         <input className="form-input" aria-label="Defense venue" value={scheduleEdit.venue}
                           onChange={(event) => setScheduleEdit({ ...scheduleEdit, venue: event.target.value })} />
+                        <input className="form-input" aria-label="Chairperson name" placeholder="Chairperson name (optional)"
+                          value={scheduleEdit.chairpersonName ?? ''}
+                          onChange={(event) => setScheduleEdit({ ...scheduleEdit, chairpersonName: event.target.value })} />
                       </div>
-                    ) : <>{formatDate(schedule.scheduledAt)}<br />{schedule.venue}</>}</td>
+                    ) : (
+                      <>
+                        {formatDate(schedule.scheduledAt)}<br />{schedule.venue}
+                        {schedule.chairpersonName && <><br /><span className="muted-copy">Chair: {schedule.chairpersonName}</span></>}
+                      </>
+                    )}</td>
                     <td>
                       <div>{schedule.examiners.map((examiner) =>
                         `${examiner.fullName} (${examiner.assignmentMethod === 'ai' ? 'AI' : 'manual'}${examiner.isChairperson ? ', chairperson' : ''})`).join(', ') || 'Unassigned'}</div>
@@ -186,6 +200,7 @@ export default function ProposalDefensesPage() {
                               id: schedule.id,
                               scheduledAt: new Date(schedule.scheduledAt).toISOString().slice(0, 16),
                               venue: schedule.venue,
+                              chairpersonName: schedule.chairpersonName ?? '',
                             })}>Edit</button>
                             <button className="btn-danger" disabled={mutation.isPending}
                               onClick={() => {

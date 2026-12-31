@@ -13,6 +13,8 @@ import { rolesRoutes } from './modules/roles/roles.routes.js'
 import { academicsRoutes } from './modules/academics/academics.routes.js'
 import { studentsRoutes } from './modules/students/students.routes.js'
 import { projectsRoutes } from './modules/projects/projects.routes.js'
+import { notificationsRoutes } from './modules/notifications/notifications.routes.js'
+import { auditRoutes } from './modules/audit/audit.routes.js'
 
 export const app = express()
 
@@ -60,5 +62,7 @@ app.use('/api/roles', rolesRoutes)
 app.use('/api/academics', academicsRoutes)
 app.use('/api/students', studentsRoutes)
 app.use('/api/projects', projectsRoutes)
+app.use('/api/notifications', notificationsRoutes)
+app.use('/api/audit-logs', auditRoutes)
 
 app.use(apiErrorHandler)

@@ -1,4 +1,7 @@
 import { z } from 'zod'
+import { DOCUMENT_CATEGORIES } from './templates.schemas.js'
+
+const uuid = z.string().uuid()
 
 export const titleRecommendationSchema = z.object({
   projectIdea: z.string().trim().min(2).max(1000),
@@ -16,6 +19,8 @@ export const projectMessageSchema = z.object({
 
 export const projectDocumentSchema = z.object({
   documentType: z.enum(['advisor_document', 'defense_correction']),
+  documentCategory: z.enum(DOCUMENT_CATEGORIES).optional(),
+  templateId: uuid.optional(),
 }).strict()
 
 export const correctionReviewSchema = z.object({
@@ -25,3 +30,34 @@ export const correctionReviewSchema = z.object({
   path: ['note'],
   message: 'A reason is required when requesting another correction',
 })
+
+export const compareDocumentsQuerySchema = z.object({
+  leftId: uuid,
+  rightId: uuid,
+}).strict().refine((value) => value.leftId !== value.rightId, {
+  path: ['rightId'],
+  message: 'Select two different document versions to compare',
+})
+
+export const templateCheckBodySchema = z.object({
+  templateId: uuid.optional(),
+}).strict()
+
+export const grammarCheckBodySchema = z.object({
+  language: z.string().trim().min(2).max(16).optional().default('en-US'),
+}).strict()
+
+export const feedbackItemCreateSchema = z.object({
+  title: z.string().trim().min(3).max(200),
+  details: z.string().trim().min(5).max(5000),
+  documentId: uuid.optional(),
+}).strict()
+
+export const feedbackItemAddressSchema = z.object({
+  studentResponse: z.string().trim().min(2).max(4000),
+}).strict()
+
+export const feedbackItemResolveSchema = z.object({
+  decision: z.enum(['accepted', 'open']),
+  note: z.string().trim().max(4000).optional().default(''),
+}).strict()

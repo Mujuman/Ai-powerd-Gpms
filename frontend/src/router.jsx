@@ -8,12 +8,15 @@ import AdminDashboard from './pages/admin/AdminDashboard'
 import UsersPage from './pages/admin/UsersPage'
 import DepartmentsPage from './pages/admin/DepartmentsPage'
 import AcademicCalendarPage from './pages/admin/AcademicCalendarPage'
+import AuditLogsPage from './pages/admin/AuditLogsPage'
 import StudentsPage from './pages/head/StudentsPage'
 import HeadDashboard from './pages/head/HeadDashboard'
 import HeadProjectsPage from './pages/head/ProjectsPage'
 import AdvisorAssignmentsPage from './pages/head/AdvisorAssignmentsPage'
 import ExaminerAssignmentsPage from './pages/head/ExaminerAssignmentsPage'
 import HeadResultsPage from './pages/head/ResultsPage'
+import HeadTemplatesPage from './pages/head/TemplatesPage'
+import HeadRulesPage from './pages/head/RulesPage'
 import ProposalDefensesPage from './pages/head/ProposalDefensesPage'
 import HeadGroupsPage from './pages/head/GroupsPage'
 import HeadStaffPage from './pages/head/StaffPage'
@@ -21,6 +24,7 @@ import StudentProjectPage from './pages/student/ProjectSubmissionPage'
 import AdvisorDashboard from './pages/advisor/AdvisorDashboard'
 import AdvisorProjectsPage from './pages/advisor/ProjectsPage'
 import AdvisorChatPage from './pages/advisor/AdvisorChatPage'
+import AdvisorDocumentReviewPage from './pages/advisor/DocumentReviewPage'
 import ExaminerDashboard from './pages/examiner/ExaminerDashboard'
 import ExaminerDefensesPage from './pages/examiner/DefensesPage'
 import StudentDashboard from './pages/student/StudentDashboard'
@@ -63,6 +67,7 @@ export const router = createBrowserRouter([
                   { path: 'departments', element: <DepartmentsPage /> },
                   { path: 'academics', element: <AcademicCalendarPage /> },
                   { path: 'students', element: <StudentsPage /> },
+                  { path: 'audit-logs', element: <AuditLogsPage /> },
                 ],
               },
             ],
@@ -82,6 +87,8 @@ export const router = createBrowserRouter([
                   { path: 'groups', element: <HeadGroupsPage /> },
                   { path: 'staff', element: <HeadStaffPage /> },
                   { path: 'projects', element: <HeadProjectsPage /> },
+                  { path: 'templates', element: <HeadTemplatesPage /> },
+                  { path: 'rules', element: <HeadRulesPage /> },
                   { path: 'advisor-assignments', element: <AdvisorAssignmentsPage /> },
                   { path: 'examiner-assignments', element: <ExaminerAssignmentsPage /> },
                   { path: 'results', element: <HeadResultsPage /> },
@@ -103,6 +110,7 @@ export const router = createBrowserRouter([
                   { index: true, element: <Navigate to="/advisor/dashboard" replace /> },
                   { path: 'dashboard', element: <AdvisorDashboard /> },
                   { path: 'projects', element: <AdvisorProjectsPage /> },
+                  { path: 'documents', element: <AdvisorDocumentReviewPage /> },
                   { path: 'chat', element: <AdvisorChatPage /> },
                 ],
               },

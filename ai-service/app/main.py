@@ -130,7 +130,7 @@ def match_staff(
 ) -> dict:
     model_name, matches = match_staff_candidates(
         [(project.id, project.text) for project in request.projects],
-        [candidate.model_dump() for candidate in request.staff],
+        [candidate.model_dump(by_alias=True) for candidate in request.staff],
         top_k=request.top_k,
     )
     return {"modelName": model_name, "matches": matches}

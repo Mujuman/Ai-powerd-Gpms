@@ -4,7 +4,7 @@ AI-Powered Graduation Project Management System for university graduation-projec
 
 ## Current implementation status
 
-The current implementation includes five seeded roles and a default catalogue of academic departments, JWT authentication, rotating refresh sessions, password changes and reset support, audit/login records, department and user administration, academic calendars, student registration and spreadsheet import, configurable eligibility rules and history, and department-scoped project groups. The Department Head project lifecycle includes student proposal submission and approval, similarity analysis, advisor/examiner management and matching, defense scheduling, examiner assessments, and department progress reports. Student project pages support local FLAN-T5 title generation from a project idea, problem statement, objectives, description, proposed technologies, and domain; advisor messaging; private PDF/DOCX uploads; defense-correction uploads after a revision request; and viewing schedules and examiner outcomes. Automatically approved proposals are assigned to an active advisor using the configured similarity model and current advisor workload.
+The current implementation includes five seeded roles and a default catalogue of academic departments, JWT authentication, rotating refresh sessions, password changes and reset support, audit/login records, department and user administration, academic calendars, student registration and spreadsheet import, configurable eligibility rules and history, and department-scoped project groups. The Department Head project lifecycle includes student proposal submission and approval, similarity analysis, advisor/examiner management and matching, defense scheduling, examiner assessments, and department progress reports. Student project pages support local Ollama (Llama 3.2) title generation from a project idea, problem statement, objectives, description, proposed technologies, and domain; advisor messaging; private PDF/DOCX uploads; defense-correction uploads after a revision request; and viewing schedules and examiner outcomes. Automatically approved proposals are assigned to an active advisor using the configured similarity model and current advisor workload.
 
 Project documents are stored outside the public web root in `backend\storage\project-documents` by default. Keep that folder private and backed up as needed; `PROJECT_DOCUMENT_ROOT` can point to another private local directory. Run `npm --prefix backend run db:migrate` after updating to create the collaboration tables, staff-interest columns, and student workflow fields. Similarity scores are advisory rather than automatic originality decisions.
 
@@ -111,7 +111,7 @@ The setup script creates `ai-service\.venv`. Install its dependencies if you did
 
 The launcher reads only `AI_SERVICE_TOKEN` from `backend\.env` into the AI service process and does not print the token. If you have not configured one yet, generate a random token with `node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"` and set it as `AI_SERVICE_TOKEN` in `backend\.env`. Restart the backend and AI service after changing it. Check `http://127.0.0.1:8000/health` to verify the service started.
 
-This enables local FLAN-T5 title generation and Sentence Transformer similarity. On first use, the AI service loads `AI_TITLE_GENERATION_MODEL` (defaults to `google/flan-t5-base`) and `AI_EMBEDDING_MODEL` (defaults to `sentence-transformers/all-MiniLM-L6-v2`). If model weights are not cached, Transformers downloads them once; inference then runs locally without an external inference API. Keep the token configured in both processes. When it is missing, title generation reports an explicit configuration error, while similarity uses the clearly labeled local TF-IDF baseline.
+This enables local Ollama (Llama 3.2) title generation and document summarization, plus Sentence Transformer (`all-MiniLM-L6-v2`) similarity. Set `OLLAMA_URL` (default `http://localhost:11434`) and `OLLAMA_MODEL` (default `llama3.2`), along with `AI_EMBEDDING_MODEL` (defaults to `sentence-transformers/all-MiniLM-L6-v2`). Ensure Ollama is running (`ollama serve` and `ollama pull llama3.2`). Sentence Transformer weights are downloaded once if not cached and reused across requests with a SHA-256 embedding cache. Keep `AI_SERVICE_TOKEN` configured in both processes. When it is missing, title generation and summarization report an explicit configuration error, while similarity uses the clearly labeled local TF-IDF baseline.
 
 ## Start Redis and Celery on Windows
 
@@ -141,7 +141,7 @@ export REDIS_URL=redis://127.0.0.1:6379/0
 celery -A app.celery_app:celery_app worker --loglevel=info
 ```
 
-Redis and Celery currently support the health-check task. The current project similarity endpoint runs synchronously; long-running document and reporting tasks can use Celery in a later phase.
+Redis and Celery support asynchronous document summarization (`ai_gpms.document.summarize`) with automatic retries and thread fallback when Redis is unavailable, as well as the worker health check. The project similarity endpoints run synchronously with MiniLM embeddings and a SHA-256 cache.
 
 ## Linux setup
 
@@ -167,7 +167,7 @@ python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 ## Environment variables
 
-Environment examples are templates, not credential files. Backend scripts load `backend/.env`; values already supplied by the shell take precedence. `AI_SERVICE_URL` and `AI_SERVICE_TOKEN` enable the AI service; the AI service process must receive the same token as the backend. `AI_TITLE_GENERATION_MODEL` and `AI_EMBEDDING_MODEL` optionally select the local title-generation and sentence-embedding models. `REDIS_URL` is used by Celery.
+Environment examples are templates, not credential files. Backend scripts load `backend/.env`; values already supplied by the shell take precedence. `AI_SERVICE_URL` and `AI_SERVICE_TOKEN` enable the AI service; the AI service process must receive the same token as the backend. `OLLAMA_URL` (default `http://localhost:11434`), `OLLAMA_MODEL` (default `llama3.2`), and `AI_EMBEDDING_MODEL` (default `sentence-transformers/all-MiniLM-L6-v2`) configure the local language and sentence-embedding models. `REDIS_URL` is used by Celery.
 
 ### Vercel deployment
 

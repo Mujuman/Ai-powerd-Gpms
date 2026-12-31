@@ -6,32 +6,35 @@ import api from '../../lib/api'
 
 const WORK_AREAS = [
   {
-    title: 'Assigned projects',
-    description: 'View projects assigned to you for review and evaluation.',
+    title: 'Assigned projects & documents',
+    description: 'View project documents, version comparisons, and defense schedules assigned to you.',
     icon: FileSearch,
-    status: 'Coming soon',
-    tasks: ['Review project materials', 'See assigned students'],
+    status: 'Available',
+    to: '/examiner/defenses',
+    tasks: ['Inspect project deliverables', 'Compare revised document versions'],
   },
   {
     title: 'Defense assessments',
-    description: 'View assigned defense sessions and submit or update evaluation records.',
+    description: 'View assigned defense sessions and submit or update evaluation records and scores.',
     icon: ClipboardCheck,
     status: 'Available',
     to: '/examiner/defenses',
     tasks: ['Submit assessment scores', 'Record required corrections'],
   },
   {
-    title: 'Revisions',
-    description: 'Review revised documents and confirm correction completion.',
+    title: 'Correction approvals',
+    description: 'Review student defense corrections and confirm completion before entering final grades.',
     icon: MessageSquareText,
-    status: 'Coming soon',
+    status: 'Available',
+    to: '/examiner/defenses',
     tasks: ['Check student revisions', 'Confirm completed corrections'],
   },
   {
-    title: 'Defense evaluation',
-    description: 'Participate in scheduled defenses and submit evaluation results.',
+    title: 'Defense schedule & chair status',
+    description: 'Participate in scheduled defenses and view venue and chairperson details.',
     icon: Presentation,
-    status: 'Coming soon',
+    status: 'Available',
+    to: '/examiner/defenses',
     tasks: ['View defense schedule', 'Submit defense evaluation'],
   },
 ]
@@ -63,7 +66,7 @@ export default function ExaminerDashboard() {
       eyebrow="Examiner workspace"
       summary="Review graduation projects and provide clear, timely assessment feedback."
       workAreas={WORK_AREAS}
-      footer="Your assigned defense sessions and submitted evaluation records are available in the defense workspace."
+      footer="Your assigned defense sessions, correction reviews, and evaluation forms are available in the defense workspace."
       statistics={statistics}
       statisticsLoading={defensesQuery.isLoading}
       statisticsError={defensesQuery.isError}

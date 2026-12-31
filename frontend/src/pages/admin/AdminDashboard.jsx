@@ -38,11 +38,12 @@ const WORK_AREAS = [
     tasks: ['Review student imports', 'View eligibility and groups'],
   },
   {
-    title: 'System operations',
-    description: 'Configure integrations, review audit activity, and manage backups.',
+    title: 'Audit logs',
+    description: 'Inspect user logins, account changes, proposal approvals, and result overrides.',
     icon: Settings2,
-    status: 'Coming soon',
-    tasks: ['Audit log viewer', 'Backup and integration settings'],
+    status: 'Available',
+    to: '/admin/audit-logs',
+    tasks: ['Filter by action and date range', 'Review system security trail'],
   },
 ]
 
@@ -74,7 +75,7 @@ export default function AdminDashboard() {
       eyebrow="System administration"
       summary="Manage the people, departments, and academic calendar that power your university workflow."
       workAreas={WORK_AREAS}
-      footer="Use the available workspaces to configure your system. Audit, backup, and production AI tools are planned for later phases."
+      footer="Use the available workspaces to configure departments, users, academic calendar, and audit logs."
       statistics={statistics}
       statisticsLoading={usersQuery.isLoading || departmentsQuery.isLoading}
       statisticsError={usersQuery.isError || departmentsQuery.isError}

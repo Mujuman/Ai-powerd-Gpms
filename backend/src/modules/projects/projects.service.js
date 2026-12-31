@@ -1,9 +1,16 @@
 import { randomUUID } from 'node:crypto'
 import bcrypt from 'bcryptjs'
+import ExcelJS from 'exceljs'
 import * as XLSX from '@e965/xlsx'
 import { pool } from '../../database/pool.js'
 import { withTransaction } from '../../database/transaction.js'
 import { recordAudit } from '../audit/audit.repository.js'
+import {
+  notifyDepartmentHeads,
+  notifyGroupStudents,
+  notifyUsers,
+} from '../notifications/notifications.service.js'
+import { getRules } from '../students/students.repository.js'
 import {
   createUser as insertUser,
   setUserDepartments,
@@ -18,6 +25,7 @@ import * as collaborationRepository from './collaboration.repository.js'
 
 const PASSWORD_HASH_ROUNDS = 12
 const PROJECT_AUTO_APPROVAL_THRESHOLD = 0.5
+const PROJECT_POTENTIAL_SIMILARITY_THRESHOLD = 0.35
 const STAFF_HEADER_ALIASES = new Map([
   ['fullname', 'fullName'],
   ['name', 'fullName'],
@@ -36,16 +44,29 @@ const STAFF_HEADER_ALIASES = new Map([
   ['areasofinterest', 'interests'],
 ])
 
-export function evaluateSubmissionApproval(comparisons) {
+export function classifySimilarity(score, thresholds = {}) {
+  const highThreshold = Number(thresholds.highThreshold ?? PROJECT_AUTO_APPROVAL_THRESHOLD)
+  const potentialThreshold = Number(thresholds.potentialThreshold ?? PROJECT_POTENTIAL_SIMILARITY_THRESHOLD)
+  if (score >= highThreshold) return 'high'
+  if (score >= potentialThreshold) return 'potential'
+  return 'low'
+}
+
+export function evaluateSubmissionApproval(comparisons, thresholds = {}) {
+  const highThreshold = Number(thresholds.highThreshold ?? PROJECT_AUTO_APPROVAL_THRESHOLD)
+  const potentialThreshold = Number(thresholds.potentialThreshold ?? PROJECT_POTENTIAL_SIMILARITY_THRESHOLD)
   const highestSimilarity = comparisons.reduce(
     (highest, comparison) => Math.max(highest, comparison.score),
     0,
   )
   return {
-    automaticallyApproved: highestSimilarity < PROJECT_AUTO_APPROVAL_THRESHOLD,
-    automaticallyRejected: highestSimilarity >= PROJECT_AUTO_APPROVAL_THRESHOLD,
+    automaticallyApproved: highestSimilarity < highThreshold,
+    automaticallyRejected: highestSimilarity >= highThreshold,
+    similarityClass: classifySimilarity(highestSimilarity, { potentialThreshold, highThreshold }),
     highestSimilarity,
-    threshold: PROJECT_AUTO_APPROVAL_THRESHOLD,
+    threshold: highThreshold,
+    potentialThreshold,
+    highThreshold,
   }
 }
 
@@ -86,10 +107,18 @@ export function calculateFinalResultTotal(advisorMark, examinerMarks) {
 }
 
 async function analyzeProjectSimilarity({ groupId, departmentId, title, description }) {
-  const approvedTitles = await collaborationRepository.listApprovedTitles(pool, departmentId, groupId)
+  const [approvedTitles, rules] = await Promise.all([
+    collaborationRepository.listTitlesForComparison(pool, departmentId, groupId),
+    getRules(pool, departmentId),
+  ])
+  const thresholds = {
+    potentialThreshold: rules?.similarity?.potentialThreshold ?? PROJECT_POTENTIAL_SIMILARITY_THRESHOLD,
+    highThreshold: rules?.similarity?.highThreshold ?? PROJECT_AUTO_APPROVAL_THRESHOLD,
+  }
   if (!approvedTitles.length) {
     return {
       modelName: null,
+      thresholds,
       notice: 'No other approved projects are available for comparison yet.',
       comparisons: [],
     }
@@ -109,11 +138,16 @@ async function analyzeProjectSimilarity({ groupId, departmentId, title, descript
   )
   return {
     modelName: analysis.modelName,
+    thresholds,
     notice: 'Compare the proposal with approved projects. Similarity is advisory and does not determine plagiarism.',
-    comparisons: approvedTitles.map((project) => ({
-      title: project.title,
-      score: analysis.scores.find((score) => score.rightId === `approved-${project.id}`)?.score ?? 0,
-    })).sort((left, right) => right.score - left.score),
+    comparisons: approvedTitles.map((project) => {
+      const score = analysis.scores.find((entry) => entry.rightId === `approved-${project.id}`)?.score ?? 0
+      return {
+        title: project.title,
+        score,
+        similarityClass: classifySimilarity(score, thresholds),
+      }
+    }).sort((left, right) => right.score - left.score),
   }
 }
 
@@ -128,9 +162,14 @@ export function automaticReviewNote(similarityCheck, approval) {
     const matchMessage = closestMatch
       ? ` Closest approved project: "${closestMatch.title}" (${formatPercent(closestMatch.score)} similarity).`
       : ''
-    return `Automatically rejected: the proposal's highest similarity was ${highest}, at or above the ${approval.threshold * 100}% limit.${matchMessage} Revise the title and project scope to make it clearly distinct before resubmitting.`
+    return `Automatically rejected: the proposal's highest similarity was ${highest}, at or above the ${Math.round(approval.threshold * 100)}% limit.${matchMessage} Revise the title and project scope to make it clearly distinct before resubmitting.`
   }
-  return `Automatically approved: highest similarity was ${highest}, below the ${approval.threshold * 100}% threshold.`
+  if (approval.similarityClass === 'potential') {
+    const closestMatch = similarityCheck.comparisons[0]
+    const matchMessage = closestMatch ? ` Closest reference: "${closestMatch.title}".` : ''
+    return `Automatically approved (potential similarity): highest similarity was ${highest}, within the ${Math.round((approval.potentialThreshold ?? 0.35) * 100)}%–${Math.round(approval.threshold * 100)}% review band.${matchMessage}`
+  }
+  return `Automatically approved (low similarity): highest similarity was ${highest}, below the ${Math.round(approval.threshold * 100)}% threshold.`
 }
 
 async function rankAdvisorCandidates(departmentId, title, description) {
@@ -223,14 +262,26 @@ async function assignApprovedProjectAdvisor(
     return { status: 'already_assigned', advisorUserId: current.advisorUserId }
   }
 
-  const candidates = await repository.listAdvisorCandidates(connection, departmentId)
-  const selected = selectAiAdvisorCandidate(candidates, ranking.scores)
+  const [candidates, workloadLimits, rules] = await Promise.all([
+    repository.listAdvisorCandidates(connection, departmentId),
+    repository.listAdvisorWorkloadLimits(connection, departmentId),
+    getRules(connection, departmentId),
+  ])
+  const deptCap = rules?.grouping?.maxAdvisorGroups ?? null
+  const eligibleCandidates = candidates.filter((advisor) => {
+    const limit = deptCap ?? workloadLimits.get(advisor.userId) ?? 5
+    const effectiveLoad = current?.advisorUserId === advisor.userId
+      ? Math.max(0, Number(advisor.activeWorkload) - 1)
+      : Number(advisor.activeWorkload)
+    return effectiveLoad < limit
+  })
+  const selected = selectAiAdvisorCandidate(eligibleCandidates, ranking.scores)
   if (!selected) {
     if (current) return { status: 'already_assigned', advisorUserId: current.advisorUserId }
     return {
       status: 'unassigned',
       reason: candidates.length
-        ? 'No active advisor from the analyzed candidates is available.'
+        ? 'All active department advisors have reached their active group workload limit.'
         : 'No active advisor is available in this department.',
     }
   }
@@ -247,6 +298,18 @@ async function assignApprovedProjectAdvisor(
     advisorUserId: selected.userId,
     method: 'ai',
     assignedBy: actor.id,
+  })
+  await notifyUsers(connection, [selected.userId], {
+    category: 'advisor_assignment',
+    title: 'New advisor assignment',
+    message: `You were matched as academic advisor for a project group. Please accept or decline the assignment.`,
+    link: '/advisor/projects',
+  })
+  await notifyGroupStudents(connection, groupId, {
+    category: 'advisor_assignment',
+    title: 'Advisor assigned',
+    message: `${selected.fullName} was assigned as your academic advisor.`,
+    link: '/student/project',
   })
   await recordAudit(connection, {
     userId: actor.id,
@@ -545,14 +608,17 @@ async function createProjectVersion(groupId, data, actor, { approvedEdit = false
     throw new HttpError(403, 'Only the project group leader may edit an approved proposal')
   }
   const previous = await repository.getLatestSubmission(pool, groupId)
-  if (approvedEdit && previous?.status !== 'approved') {
-    throw new HttpError(409, 'Only an approved project proposal can be edited')
+  if (approvedEdit && previous?.status !== 'approved' && previous?.status !== 'submitted') {
+    throw new HttpError(409, 'Only a submitted or approved project proposal can be edited')
   }
   if (!approvedEdit && previous?.status === 'submitted') {
     throw new HttpError(409, 'Your group already has a title awaiting review')
   }
   if (!approvedEdit && previous?.status === 'approved') {
     throw new HttpError(409, 'Edit the approved proposal as the group leader')
+  }
+  if (approvedEdit && await repository.currentAdvisorAssignment(pool, groupId)) {
+    throw new HttpError(409, 'Project title and proposal can only be edited before an advisor is assigned')
   }
 
   const similarityCheck = await analyzeProjectSimilarity({
@@ -561,15 +627,17 @@ async function createProjectVersion(groupId, data, actor, { approvedEdit = false
     title: data.title,
     description: data.description,
   })
-  const approval = evaluateSubmissionApproval(similarityCheck.comparisons)
+  const approval = evaluateSubmissionApproval(similarityCheck.comparisons, similarityCheck.thresholds)
   const reviewNote = automaticReviewNote(similarityCheck, approval)
   const advisorRanking = approval.automaticallyApproved
     ? await rankAdvisorCandidates(group.departmentId, data.title, data.description)
     : null
   similarityCheck.autoApproval = {
     automaticallyApproved: approval.automaticallyApproved,
+    similarityClass: approval.similarityClass,
     highestSimilarity: approval.highestSimilarity,
-    thresholdPercent: approval.threshold * 100,
+    potentialThresholdPercent: Math.round(approval.potentialThreshold * 100),
+    thresholdPercent: Math.round(approval.threshold * 100),
   }
 
   return withTransaction(pool, async (connection) => {
@@ -578,10 +646,13 @@ async function createProjectVersion(groupId, data, actor, { approvedEdit = false
     if (approvedEdit && group.leaderUserId !== actor.id) {
       throw new HttpError(403, 'Only the project group leader may edit an approved proposal')
     }
+    if (approvedEdit && await repository.currentAdvisorAssignment(connection, groupId, true)) {
+      throw new HttpError(409, 'Project title and proposal can only be edited before an advisor is assigned')
+    }
     const latest = await repository.getLatestSubmission(connection, groupId, true)
     if (approvedEdit) {
-      if (latest?.id !== previous.id || latest.status !== 'approved') {
-        throw new HttpError(409, 'The approved proposal changed; reload and try again')
+      if (latest?.id !== previous.id || (latest.status !== 'approved' && latest.status !== 'submitted')) {
+        throw new HttpError(409, 'The proposal changed; reload and try again')
       }
     } else {
       if (latest?.status === 'submitted') {
@@ -617,6 +688,14 @@ async function createProjectVersion(groupId, data, actor, { approvedEdit = false
         replaceExisting: approvedEdit,
       })
       : null
+    await notifyGroupStudents(connection, groupId, {
+      category: 'proposal',
+      title: decision === 'approved' ? 'Project proposal approved' : 'Project proposal rejected',
+      message: decision === 'approved'
+        ? `"${data.title}" was approved (${approval.similarityClass} similarity).`
+        : `"${data.title}" was rejected due to high similarity. Review the feedback and resubmit.`,
+      link: '/student/project/proposal',
+    })
     await recordAudit(connection, {
       userId: actor.id,
       action: approval.automaticallyRejected
@@ -654,6 +733,35 @@ export async function submitProject(data, actor) {
 export async function updateApprovedProject(groupId, data, actor) {
   if (actor.role !== 'student') throw new HttpError(403, 'Only students may edit project proposals')
   return createProjectVersion(groupId, data, actor, { approvedEdit: true })
+}
+
+export async function deleteUnassignedProjectTitle(groupId, actor) {
+  if (actor.role !== 'student') throw new HttpError(403, 'Only students may delete project titles')
+
+  return withTransaction(pool, async (connection) => {
+    const group = await repository.findStudentGroup(connection, groupId, actor.id, true)
+    if (!group) throw new HttpError(404, 'Active project group not found')
+    if (group.leaderUserId !== actor.id) {
+      throw new HttpError(403, 'Only the project group leader may delete the submitted title')
+    }
+    if (await repository.currentAdvisorAssignment(connection, groupId, true)) {
+      throw new HttpError(409, 'Project title can only be deleted before an advisor is assigned')
+    }
+    const latest = await repository.getLatestSubmission(connection, groupId, true)
+    if (!latest || (latest.status !== 'submitted' && latest.status !== 'approved')) {
+      throw new HttpError(409, 'No editable title submission is available to delete')
+    }
+    await repository.deleteUnassignedSubmission(connection, latest.id)
+    await recordAudit(connection, {
+      userId: actor.id,
+      action: 'project_submissions.delete_before_advisor',
+      targetType: 'project_submission',
+      targetId: latest.id,
+      remoteAddress: actor.remoteAddress,
+      metadata: { groupId, version: latest.version },
+    })
+    return { id: latest.id, groupId, deleted: true }
+  })
 }
 
 export async function withdrawApprovedProject(groupId, actor) {
@@ -903,6 +1011,29 @@ export async function deleteStaff(userId, role, filters, actor) {
   return { id: userId, deleted: true }
 }
 
+export async function updateAdvisorWorkloadLimit(userId, maxGroups, filters, actor) {
+  if (actor.role !== 'department_head') {
+    throw new HttpError(403, 'Only a Department Head may configure advisor workload limits')
+  }
+  const departmentId = assertDepartmentAccess(actor, filters.departmentId)
+  await withTransaction(pool, async (connection) => {
+    const staff = await repository.findStaffInDepartment(
+      connection, departmentId, userId, 'academic_advisor', true,
+    )
+    if (!staff) throw new HttpError(404, 'Department advisor not found')
+    await repository.updateAdvisorMaxGroups(connection, userId, maxGroups)
+    await recordAudit(connection, {
+      userId: actor.id,
+      action: 'department_staff.workload_limit_update',
+      targetType: 'user',
+      targetId: userId,
+      remoteAddress: actor.remoteAddress,
+      metadata: { departmentId, maxGroups },
+    })
+  })
+  return { userId, maxGroups }
+}
+
 export async function assignAdvisor(groupId, advisorUserId, filters, actor, method = 'manual') {
   const departmentId = assertDepartmentAccess(actor, filters.departmentId)
   const assignmentId = randomUUID()
@@ -917,13 +1048,25 @@ export async function assignAdvisor(groupId, advisorUserId, filters, actor, meth
     )
     if (!advisor?.isActive) throw new HttpError(400, 'Select an active advisor assigned to this department')
     const [profileRows] = await connection.execute(
-      'SELECT user_id FROM advisor_profiles WHERE user_id = ? FOR UPDATE',
+      'SELECT user_id AS userId, max_groups AS maxGroups FROM advisor_profiles WHERE user_id = ? FOR UPDATE',
       [advisorUserId],
     )
     if (!profileRows[0]) throw new HttpError(400, 'Advisor profile is not configured')
     const current = await repository.currentAdvisorAssignment(connection, groupId, true)
     if (current?.advisorUserId === advisorUserId) {
       throw new HttpError(409, 'This advisor is already assigned to the project')
+    }
+    const [rules, countRows] = await Promise.all([
+      getRules(connection, departmentId),
+      connection.execute(
+        'SELECT COUNT(*) AS activeWorkload FROM project_advisor_assignments WHERE advisor_user_id = ? AND is_active = TRUE',
+        [advisorUserId],
+      ),
+    ])
+    const currentWorkload = Number(countRows[0]?.[0]?.activeWorkload ?? 0)
+    const maxGroups = Number(rules?.grouping?.maxAdvisorGroups ?? profileRows[0].maxGroups ?? 5)
+    if (currentWorkload >= maxGroups) {
+      throw new HttpError(409, `This advisor has reached their active group workload limit (${maxGroups})`)
     }
     if (current) await repository.endAdvisorAssignment(connection, current.id)
     await repository.createAdvisorAssignment(connection, {
@@ -932,6 +1075,18 @@ export async function assignAdvisor(groupId, advisorUserId, filters, actor, meth
       advisorUserId,
       method,
       assignedBy: actor.id,
+    })
+    await notifyUsers(connection, [advisorUserId], {
+      category: 'advisor_assignment',
+      title: 'New project supervision assignment',
+      message: `A Department Head assigned you as advisor for a project group. Accept or decline the assignment.`,
+      link: '/advisor/projects',
+    })
+    await notifyGroupStudents(connection, groupId, {
+      category: 'advisor_assignment',
+      title: 'Advisor assigned',
+      message: 'A Department Head assigned an academic advisor to your group.',
+      link: '/student/project',
     })
     await recordAudit(connection, {
       userId: actor.id,
@@ -943,6 +1098,59 @@ export async function assignAdvisor(groupId, advisorUserId, filters, actor, meth
     })
   })
   return { id: assignmentId, groupId, advisorUserId, assignmentMethod: method }
+}
+
+export async function respondToAdvisorAssignment(groupId, decision, note, actor) {
+  if (actor.role !== 'academic_advisor') {
+    throw new HttpError(403, 'Academic Advisor access is required')
+  }
+  await withTransaction(pool, async (connection) => {
+    const [rows] = await connection.execute(
+      `SELECT aa.id, aa.response_status AS responseStatus, g.department_id AS departmentId,
+              g.name AS groupName
+         FROM project_advisor_assignments aa
+         JOIN student_groups g ON g.id = aa.group_id
+        WHERE aa.group_id = ? AND aa.advisor_user_id = ? AND aa.is_active = TRUE
+          AND g.is_active = TRUE
+        LIMIT 1 FOR UPDATE`,
+      [groupId, actor.id],
+    )
+    const assignment = rows[0]
+    if (!assignment) throw new HttpError(404, 'Active advisor assignment not found')
+    await repository.respondAdvisorAssignment(connection, assignment.id, decision, note)
+
+    if (decision === 'rejected') {
+      await notifyDepartmentHeads(connection, assignment.departmentId, {
+        category: 'advisor_assignment',
+        title: 'Advisor declined assignment',
+        message: `${actor.fullName} declined supervision of ${assignment.groupName}${note ? `: ${note}` : '.'}`,
+        link: '/head/advisor-assignments',
+      })
+    } else {
+      await notifyGroupStudents(connection, groupId, {
+        category: 'advisor_assignment',
+        title: 'Advisor accepted supervision',
+        message: `${actor.fullName} accepted your group's supervision assignment.`,
+        link: '/student/project',
+      })
+      await notifyDepartmentHeads(connection, assignment.departmentId, {
+        category: 'advisor_assignment',
+        title: 'Advisor accepted assignment',
+        message: `${actor.fullName} accepted supervision of ${assignment.groupName}.`,
+        link: '/head/advisor-assignments',
+      })
+    }
+
+    await recordAudit(connection, {
+      userId: actor.id,
+      action: decision === 'accepted' ? 'project_advisors.accept' : 'project_advisors.reject',
+      targetType: 'student_group',
+      targetId: groupId,
+      remoteAddress: actor.remoteAddress,
+      metadata: { assignmentId: assignment.id, note },
+    })
+  })
+  return { groupId, decision, note }
 }
 
 export async function runSimilarityAnalysis(filters, actor) {
@@ -1115,8 +1323,15 @@ export async function createDefense(data, actor) {
       defenseType: data.defenseType,
       scheduledAt: utcSqlDate(scheduledAt),
       venue: data.venue,
+      chairpersonName: data.chairpersonName,
       notes: data.notes,
       createdBy: actor.id,
+    })
+    await notifyGroupStudents(connection, data.groupId, {
+      category: 'defense',
+      title: 'Defense session scheduled',
+      message: `A ${data.defenseType} defense is scheduled at ${data.venue} on ${scheduledAt.toLocaleString()}.`,
+      link: '/student/project/defense',
     })
     await recordAudit(connection, {
       userId: actor.id,
@@ -1187,6 +1402,11 @@ export async function assignExaminersManually(scheduleId, examinerUserIds, filte
     if (examinerRows.some((examiner) => !examiner?.isActive)) {
       throw new HttpError(400, 'Every examiner must be active and assigned to this department')
     }
+    for (const examinerUserId of examinerUserIds) {
+      if (await repository.isGroupAdvisor(connection, schedule.groupId, examinerUserId)) {
+        throw new HttpError(409, 'An examiner cannot examine a project group they advise (BR-4)')
+      }
+    }
     await repository.endScheduleExaminers(connection, scheduleId)
     for (const examinerUserId of examinerUserIds) {
       await repository.insertScheduleExaminer(connection, {
@@ -1210,14 +1430,21 @@ export async function assignExaminersManually(scheduleId, examinerUserIds, filte
 
 export async function assignExaminerWithAi(scheduleId, filters, actor) {
   const departmentId = assertDepartmentAccess(actor, filters.departmentId)
-  const [schedule, candidates] = await Promise.all([
+  const [schedule, allCandidates] = await Promise.all([
     repository.findDefenseSchedule(pool, scheduleId, departmentId),
     repository.listExaminerCandidates(pool, departmentId),
   ])
   if (!schedule || schedule.status !== 'scheduled') throw new HttpError(404, 'Scheduled defense not found')
+  const advisorIds = await repository.listGroupAdvisorIdentifiers(pool, schedule.groupId)
+  const candidates = allCandidates.filter(
+    (candidate) => !advisorIds.userIds.has(candidate.userId) && !advisorIds.emails.has(candidate.email),
+  )
   const examinerCount = schedule.defenseType === 'final' ? 2 : 1
   if (candidates.length < examinerCount) {
-    throw new HttpError(409, `Add at least ${examinerCount} active examiners to this department first`)
+    throw new HttpError(
+      409,
+      `At least ${examinerCount} eligible active examiners (who do not advise this group) are required`,
+    )
   }
   const project = await repository.getApprovedProjectText(pool, schedule.groupId)
   if (!project) throw new HttpError(409, 'The project title must be approved before examiner assignment')
@@ -1312,6 +1539,13 @@ export async function saveAdvisorMarks(groupId, data, actor) {
   await withTransaction(pool, async (connection) => {
     const group = await repository.findAdvisorGroup(connection, groupId, actor.id, true)
     if (!group) throw new HttpError(404, 'Active assigned project group not found')
+    if (await repository.isAnyStudentResultLocked(
+      connection,
+      groupId,
+      data.studentMarks.map((m) => m.studentUserId),
+    )) {
+      throw new HttpError(409, 'Final results for this group are locked; only the Department Head may modify locked results')
+    }
     const students = await repository.listActiveGroupStudents(connection, groupId)
     const studentIds = new Set(students.map((student) => student.userId))
     if (data.studentMarks.some(({ studentUserId }) => !studentIds.has(studentUserId))) {
@@ -1345,15 +1579,237 @@ export async function saveAdvisorMarks(groupId, data, actor) {
 
 export async function listDepartmentResults(filters, actor) {
   const departmentId = assertDepartmentAccess(actor, filters.departmentId)
-  const results = await repository.listDepartmentResults(pool, departmentId)
-  return results.map(({ finalScheduleId, ...result }) => ({
-    ...result,
-    finalDefenseScheduled: Boolean(finalScheduleId),
-    totalMark: calculateFinalResultTotal(
-      result.advisorMark,
-      result.examinerResults.map(({ mark }) => mark),
-    ),
-  }))
+  const [results, approvedRows] = await Promise.all([
+    repository.listDepartmentResults(pool, departmentId),
+    repository.listApprovedFinalResults(pool, departmentId),
+  ])
+  const approvedMap = new Map(
+    approvedRows.map((row) => [`${row.groupId}:${row.studentUserId}`, row]),
+  )
+
+  return results.map(({ finalScheduleId, ...result }) => {
+    const approved = approvedMap.get(`${result.groupId}:${result.studentUserId}`)
+    const advisorMark = approved ? approved.advisorMark : result.advisorMark
+    const examinerResults = approved
+      ? [
+        { mark: approved.examiner1Mark },
+        { mark: approved.examiner2Mark },
+      ]
+      : result.examinerResults
+    const calculatedTotal = calculateFinalResultTotal(
+      advisorMark,
+      examinerResults.map(({ mark }) => mark),
+    )
+    const totalMark = approved?.totalMark ?? calculatedTotal
+
+    return {
+      ...result,
+      advisorMark,
+      examinerResults,
+      finalDefenseScheduled: Boolean(finalScheduleId),
+      totalMark,
+      isLocked: Boolean(approved?.isLocked),
+      resultStatus: approved?.status ?? (calculatedTotal != null ? 'ready' : 'pending'),
+      approvedAt: approved?.approvedAt ?? null,
+      approvedByName: approved?.approvedByName ?? null,
+      lastModifiedAt: approved?.lastModifiedAt ?? null,
+      lastModifiedByName: approved?.lastModifiedByName ?? null,
+      modificationReason: approved?.modificationReason ?? null,
+    }
+  })
+}
+
+export async function approveDepartmentResults(data, actor) {
+  if (actor.role !== 'department_head') {
+    throw new HttpError(403, 'Only a Department Head may approve final results')
+  }
+  const departmentId = assertDepartmentAccess(actor, data.departmentId)
+  const rows = await listDepartmentResults({ departmentId }, actor)
+  const targets = data.approveAllReady
+    ? rows.filter((row) => !row.isLocked && row.totalMark != null)
+    : rows.filter((row) => row.groupId === data.groupId && row.studentUserId === data.studentUserId)
+
+  if (!targets.length) {
+    throw new HttpError(409, 'No complete unlocked results are ready for approval')
+  }
+
+  const approved = []
+  await withTransaction(pool, async (connection) => {
+    for (const target of targets) {
+      if (target.isLocked) continue
+      const ex1 = target.examinerResults?.[0]?.mark ?? null
+      const ex2 = target.examinerResults?.[1]?.mark ?? null
+      if (target.advisorMark == null || ex1 == null || ex2 == null) {
+        throw new HttpError(409, `Marks are incomplete for ${target.studentName}`)
+      }
+      const totalMark = calculateFinalResultTotal(target.advisorMark, [ex1, ex2])
+      await repository.upsertApprovedFinalResult(connection, {
+        id: randomUUID(),
+        departmentId,
+        groupId: target.groupId,
+        studentUserId: target.studentUserId,
+        advisorMark: target.advisorMark,
+        examiner1Mark: ex1,
+        examiner2Mark: ex2,
+        totalMark,
+        approvedBy: actor.id,
+      })
+      await notifyUsers(connection, [target.studentUserId], {
+        category: 'result',
+        title: 'Final project result approved',
+        message: `Your final graduation project result (${totalMark}) has been approved by your Department Head.`,
+        link: '/student/project/defense',
+      })
+      await recordAudit(connection, {
+        userId: actor.id,
+        action: 'project_results.approve',
+        targetType: 'student_user',
+        targetId: target.studentUserId,
+        remoteAddress: actor.remoteAddress,
+        metadata: {
+          departmentId,
+          groupId: target.groupId,
+          advisorMark: target.advisorMark,
+          examiner1Mark: ex1,
+          examiner2Mark: ex2,
+          totalMark,
+        },
+      })
+      approved.push({ studentUserId: target.studentUserId, groupId: target.groupId, totalMark })
+    }
+  })
+  return { approvedCount: approved.length, approved }
+}
+
+export async function overrideLockedResult(groupId, studentUserId, changes, actor) {
+  if (actor.role !== 'department_head') {
+    throw new HttpError(403, 'Only a Department Head may modify locked results')
+  }
+  const departmentId = assertDepartmentAccess(actor, changes.departmentId)
+  const currentRows = await listDepartmentResults({ departmentId }, actor)
+  const currentRow = currentRows.find(
+    (row) => row.groupId === groupId && row.studentUserId === studentUserId,
+  )
+  if (!currentRow) throw new HttpError(404, 'Student result not found in this department')
+
+  const nextAdvisor = changes.advisorMark !== undefined ? changes.advisorMark : currentRow.advisorMark
+  const nextEx1 = changes.examiner1Mark !== undefined
+    ? changes.examiner1Mark
+    : (currentRow.examinerResults?.[0]?.mark ?? null)
+  const nextEx2 = changes.examiner2Mark !== undefined
+    ? changes.examiner2Mark
+    : (currentRow.examinerResults?.[1]?.mark ?? null)
+  const nextTotal = calculateFinalResultTotal(nextAdvisor, [nextEx1, nextEx2])
+
+  await withTransaction(pool, async (connection) => {
+    const existing = await repository.findFinalResult(connection, groupId, studentUserId, true)
+    if (!existing) {
+      await repository.upsertApprovedFinalResult(connection, {
+        id: randomUUID(),
+        departmentId,
+        groupId,
+        studentUserId,
+        advisorMark: nextAdvisor,
+        examiner1Mark: nextEx1,
+        examiner2Mark: nextEx2,
+        totalMark: nextTotal,
+        approvedBy: actor.id,
+      })
+    }
+    await repository.updateLockedFinalResult(connection, groupId, studentUserId, {
+      advisorMark: nextAdvisor,
+      examiner1Mark: nextEx1,
+      examiner2Mark: nextEx2,
+      totalMark: nextTotal,
+      modifiedBy: actor.id,
+      reason: changes.reason,
+    })
+    await notifyUsers(connection, [studentUserId], {
+      category: 'result',
+      title: 'Final result updated by Department Head',
+      message: `Your Department Head updated your final result (total: ${nextTotal ?? 'pending'}).`,
+      link: '/student/project/defense',
+    })
+    await recordAudit(connection, {
+      userId: actor.id,
+      action: 'project_results.override',
+      targetType: 'student_user',
+      targetId: studentUserId,
+      remoteAddress: actor.remoteAddress,
+      metadata: {
+        departmentId,
+        groupId,
+        previousTotal: currentRow.totalMark,
+        newTotal: nextTotal,
+        advisorMark: nextAdvisor,
+        examiner1Mark: nextEx1,
+        examiner2Mark: nextEx2,
+        reason: changes.reason,
+      },
+    })
+  })
+  return { groupId, studentUserId, advisorMark: nextAdvisor, examiner1Mark: nextEx1, examiner2Mark: nextEx2, totalMark: nextTotal }
+}
+
+export async function exportDepartmentResultsWorkbook(filters, actor) {
+  if (actor.role !== 'department_head') {
+    throw new HttpError(403, 'Only a Department Head may export departmental results')
+  }
+  const departmentId = assertDepartmentAccess(actor, filters.departmentId)
+  const results = await listDepartmentResults({ departmentId }, actor)
+
+  const workbook = new ExcelJS.Workbook()
+  workbook.creator = 'AI-GPMS Werabe University'
+  workbook.created = new Date()
+  const sheet = workbook.addWorksheet('Final Results')
+
+  sheet.columns = [
+    { header: 'Group', key: 'groupName', width: 18 },
+    { header: 'Student Name', key: 'studentName', width: 28 },
+    { header: 'Project Title', key: 'title', width: 40 },
+    { header: 'Advisor Mark', key: 'advisorMark', width: 15 },
+    { header: 'Examiner 1', key: 'examiner1Mark', width: 15 },
+    { header: 'Examiner 2', key: 'examiner2Mark', width: 15 },
+    { header: 'Total Mark', key: 'totalMark', width: 15 },
+    { header: 'Status', key: 'resultStatus', width: 14 },
+    { header: 'Locked', key: 'isLocked', width: 10 },
+    { header: 'Approved At', key: 'approvedAt', width: 22 },
+    { header: 'Modification Reason', key: 'modificationReason', width: 32 },
+  ]
+  sheet.getRow(1).font = { bold: true }
+
+  for (const row of results) {
+    sheet.addRow({
+      groupName: row.groupName ?? '',
+      studentName: row.studentName ?? '',
+      title: row.title ?? 'No approved project title',
+      advisorMark: row.advisorMark ?? '',
+      examiner1Mark: row.examinerResults?.[0]?.mark ?? '',
+      examiner2Mark: row.examinerResults?.[1]?.mark ?? '',
+      totalMark: row.totalMark ?? '',
+      resultStatus: row.resultStatus,
+      isLocked: row.isLocked ? 'Yes' : 'No',
+      approvedAt: row.approvedAt ? new Date(row.approvedAt).toISOString() : '',
+      modificationReason: row.modificationReason ?? '',
+    })
+  }
+
+  await withTransaction(pool, async (connection) => {
+    await recordAudit(connection, {
+      userId: actor.id,
+      action: 'project_results.export',
+      targetType: 'department',
+      targetId: departmentId,
+      remoteAddress: actor.remoteAddress,
+      metadata: { rowCount: results.length },
+    })
+  })
+
+  const buffer = Buffer.from(await workbook.xlsx.writeBuffer())
+  return {
+    buffer,
+    filename: `final-project-results-${departmentId.slice(0, 8)}.xlsx`,
+  }
 }
 
 export async function submitAssessment(scheduleId, data, actor) {
@@ -1362,6 +1818,12 @@ export async function submitAssessment(scheduleId, data, actor) {
     const schedule = await repository.findExaminerSchedule(connection, scheduleId, actor.id, true)
     if (!schedule || schedule.status === 'cancelled') {
       throw new HttpError(404, 'Active assigned defense not found')
+    }
+    if (await repository.isGroupAdvisor(connection, schedule.groupId, actor.id)) {
+      throw new HttpError(409, 'An examiner cannot assess a project group they advise (BR-4)')
+    }
+    if (await repository.isAnyStudentResultLocked(connection, schedule.groupId)) {
+      throw new HttpError(409, 'Final results for this group are locked; only the Department Head may modify locked results')
     }
     const members = await repository.listActiveGroupStudents(connection, schedule.groupId)
     const hasRevisionRequest = await collaborationRepository.hasRevisionRequiredAssessment(

@@ -187,22 +187,28 @@ export default function ProjectTitleIdeasPage() {
                   ? ` · similarity check: ${recommendations.similarityModel}`
                   : ''}
               </p>
-              {recommendations.suggestions.map((idea) => (
-                <div className="action-row" key={idea.title}>
-                  <div>
-                    <strong>{idea.title}</strong>
-                    <p className="muted-copy">Idea relevance: {Math.round(idea.relevanceScore * 100)}%</p>
-                    {idea.closestApprovedTitleSimilarity !== null && (
-                      <p className="muted-copy">
-                      Closest reference-title similarity: {Math.round(idea.closestApprovedTitleSimilarity * 100)}%
-                      </p>
-                    )}
+              {recommendations.suggestions.map((idea) => {
+                const simScore = idea.closestApprovedTitleSimilarity
+                const simClass = simScore == null
+                  ? null
+                  : simScore >= 0.5 ? 'high' : simScore >= 0.35 ? 'potential' : 'low'
+                return (
+                  <div className="action-row" key={idea.title}>
+                    <div>
+                      <strong>{idea.title}</strong>
+                      <p className="muted-copy">Idea relevance: {Math.round(idea.relevanceScore * 100)}%</p>
+                      {simScore !== null && (
+                        <p className="muted-copy">
+                          Closest reference-title similarity: {Math.round(simScore * 100)}% ({simClass} similarity)
+                        </p>
+                      )}
+                    </div>
+                    <button type="button" className="btn-secondary" onClick={() => useTitle(idea.title)}>
+                      Use for proposal
+                    </button>
                   </div>
-                  <button type="button" className="btn-secondary" onClick={() => useTitle(idea.title)}>
-                    Use for proposal
-                  </button>
-                </div>
-              ))}
+                )
+              })}
             </div>
           )}
         </section>

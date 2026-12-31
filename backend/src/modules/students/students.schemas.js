@@ -34,6 +34,11 @@ export const saveRulesSchema = z.object({
     minimumGroupSize: z.number().int().positive().max(100).nullable().optional(),
     maximumGroupSize: z.number().int().positive().max(100).nullable().optional(),
     allowIndividualProjects: z.boolean().optional(),
+    maxAdvisorGroups: z.number().int().positive().max(50).nullable().optional(),
+  }).strict().optional(),
+  similarity: z.object({
+    potentialThreshold: z.number().min(0.05).max(0.95).optional(),
+    highThreshold: z.number().min(0.1).max(0.99).optional(),
   }).strict().optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, 'At least one rule category is required')
   .refine((value) => {
@@ -51,6 +56,14 @@ export const saveRulesSchema = z.object({
   }, {
     path: ['eligibility', 'minimumGpa'],
     message: 'Minimum GPA cannot exceed maximum GPA',
+  })
+  .refine((value) => {
+    const potential = value.similarity?.potentialThreshold
+    const high = value.similarity?.highThreshold
+    return potential == null || high == null || potential < high
+  }, {
+    path: ['similarity', 'potentialThreshold'],
+    message: 'Potential similarity threshold must be lower than high similarity threshold',
   })
 
 export const createGroupSchema = z.object({

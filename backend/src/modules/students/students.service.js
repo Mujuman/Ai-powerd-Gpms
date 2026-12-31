@@ -549,6 +549,11 @@ export async function saveDepartmentRules(departmentId, changes, actor) {
       ...changes,
       eligibility: { ...(existing.eligibility ?? {}), ...(changes.eligibility ?? {}) },
       grouping: { ...(existing.grouping ?? {}), ...(changes.grouping ?? {}) },
+      similarity: { ...(existing.similarity ?? {}), ...(changes.similarity ?? {}) },
+    }
+    if (rules.similarity.potentialThreshold != null && rules.similarity.highThreshold != null
+      && rules.similarity.potentialThreshold >= rules.similarity.highThreshold) {
+      throw new HttpError(400, 'Potential similarity threshold must be lower than high similarity threshold')
     }
     if (rules.grouping.minimumGroupSize != null && rules.grouping.maximumGroupSize != null
       && rules.grouping.minimumGroupSize > rules.grouping.maximumGroupSize) {

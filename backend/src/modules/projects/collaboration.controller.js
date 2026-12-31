@@ -1,9 +1,15 @@
 import { ZodError, z } from 'zod'
 import { HttpError } from '../../utils/http-error.js'
 import {
+  compareDocumentsQuerySchema,
   correctionReviewSchema,
+  feedbackItemAddressSchema,
+  feedbackItemCreateSchema,
+  feedbackItemResolveSchema,
+  grammarCheckBodySchema,
   projectDocumentSchema,
   projectMessageSchema,
+  templateCheckBodySchema,
   titleRecommendationSchema,
 } from './collaboration.schemas.js'
 import * as service from './collaboration.service.js'
@@ -64,11 +70,14 @@ export const collaborationController = {
   uploadDocument: async (request, response, next) => {
     try {
       const groupId = parse(uuid, request.params.groupId)
-      const { documentType } = parse(projectDocumentSchema, request.body)
+      const { documentType, documentCategory, templateId } = parse(projectDocumentSchema, request.body)
       if (!request.file) throw new HttpError(400, 'Select one PDF or DOCX document')
       response.status(201).json({
         success: true,
-        data: await service.uploadDocument(groupId, documentType, request.file, actor(request)),
+        data: await service.uploadDocument(groupId, documentType, request.file, actor(request), {
+          documentCategory,
+          templateId,
+        }),
       })
     } catch (error) { next(error) }
   },
@@ -88,6 +97,103 @@ export const collaborationController = {
       response.json({
         success: true,
         data: await service.reviewCorrection(documentId, decision, note, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  runTemplateCheck: async (request, response, next) => {
+    try {
+      const documentId = parse(uuid, request.params.documentId)
+      const { templateId } = parse(templateCheckBodySchema, request.body ?? {})
+      response.json({
+        success: true,
+        data: await service.runDocumentTemplateCheck(documentId, templateId ?? null, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  runGrammarCheck: async (request, response, next) => {
+    try {
+      const documentId = parse(uuid, request.params.documentId)
+      const { language } = parse(grammarCheckBodySchema, request.body ?? {})
+      response.json({
+        success: true,
+        data: await service.runDocumentGrammarCheck(documentId, language, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  summarizeDocument: async (request, response, next) => {
+    try {
+      const documentId = parse(uuid, request.params.documentId)
+      response.status(202).json({
+        success: true,
+        data: await service.requestDocumentSummarization(documentId, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  retrySummarizeDocument: async (request, response, next) => {
+    try {
+      const documentId = parse(uuid, request.params.documentId)
+      const jobId = parse(uuid, request.params.jobId)
+      response.status(202).json({
+        success: true,
+        data: await service.retryDocumentSummarization(documentId, jobId, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  listGroupAiJobs: async (request, response, next) => {
+    try {
+      const groupId = parse(uuid, request.params.groupId)
+      response.json({
+        success: true,
+        data: await service.listGroupAiJobs(groupId, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  compareDocuments: async (request, response, next) => {
+    try {
+      const groupId = parse(uuid, request.params.groupId)
+      const { leftId, rightId } = parse(compareDocumentsQuerySchema, request.query)
+      response.json({
+        success: true,
+        data: await service.compareGroupDocuments(groupId, leftId, rightId, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  listFeedback: async (request, response, next) => {
+    try {
+      const groupId = parse(uuid, request.params.groupId)
+      response.json({
+        success: true,
+        data: await service.listFeedbackItems(groupId, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  createFeedback: async (request, response, next) => {
+    try {
+      const groupId = parse(uuid, request.params.groupId)
+      const data = parse(feedbackItemCreateSchema, request.body)
+      response.status(201).json({
+        success: true,
+        data: await service.createFeedbackItem(groupId, data, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  addressFeedback: async (request, response, next) => {
+    try {
+      const feedbackId = parse(uuid, request.params.feedbackId)
+      const { studentResponse } = parse(feedbackItemAddressSchema, request.body)
+      response.json({
+        success: true,
+        data: await service.addressFeedbackItem(feedbackId, studentResponse, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
+  resolveFeedback: async (request, response, next) => {
+    try {
+      const feedbackId = parse(uuid, request.params.feedbackId)
+      const { decision, note } = parse(feedbackItemResolveSchema, request.body)
+      response.json({
+        success: true,
+        data: await service.resolveFeedbackItem(feedbackId, decision, note, actor(request)),
       })
     } catch (error) { next(error) }
   },

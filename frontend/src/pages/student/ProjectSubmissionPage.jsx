@@ -62,6 +62,13 @@ export default function ProjectSubmissionPage() {
       void queryClient.invalidateQueries({ queryKey: ['student-project-auto-review'] })
     },
   })
+  const deleteTitleMutation = useMutation({
+    mutationFn: async (groupId) => (await api.delete(`/projects/mine/${groupId}/submission`)).data.data,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['student-projects'] })
+      void queryClient.invalidateQueries({ queryKey: ['student-project-auto-review'] })
+    },
+  })
   const projects = projectsQuery.data ?? []
   const isLoading = autoReviewQuery.isLoading || projectsQuery.isLoading
 
@@ -149,29 +156,46 @@ export default function ProjectSubmissionPage() {
                     : 'Department review'}:</strong> {project.reviewNote}
               </p>}
             </div>}
-            {status === 'approved' && project.isGroupLeader && !isEditing && (
+            {(status === 'approved' || status === 'submitted') && project.isGroupLeader && !isEditing && (
               <div className="action-row">
-                <button className="btn-secondary" onClick={() => {
-                  setForms((current) => ({
-                    ...current,
-                    [project.groupId]: {
-                      title: project.title ?? '',
-                      description: project.description ?? '',
-                    },
-                  }))
-                  setEditingGroups((current) => ({ ...current, [project.groupId]: true }))
-                }}>
-                  Edit approved proposal
-                </button>
-                <button className="btn-danger" disabled={withdrawMutation.isPending}
-                  onClick={() => {
-                    if (window.confirm('Withdraw this approved proposal? Its history will be kept, but its advisor assignment will end.')) {
-                      withdrawMutation.mutate(project.groupId)
-                    }
-                  }}>
-                  Withdraw proposal
-                </button>
+                {!project.advisorName && (
+                  <>
+                    <button className="btn-secondary" onClick={() => {
+                      setForms((current) => ({
+                        ...current,
+                        [project.groupId]: {
+                          title: project.title ?? '',
+                          description: project.description ?? '',
+                        },
+                      }))
+                      setEditingGroups((current) => ({ ...current, [project.groupId]: true }))
+                    }}>
+                      Edit proposal
+                    </button>
+                    <button className="btn-danger" disabled={deleteTitleMutation.isPending}
+                      onClick={() => {
+                        if (window.confirm('Delete this title submission? This is allowed only before an advisor is assigned.')) {
+                          deleteTitleMutation.mutate(project.groupId)
+                        }
+                      }}>
+                      Delete title
+                    </button>
+                  </>
+                )}
+                {status === 'approved' && (
+                  <button className="btn-danger" disabled={withdrawMutation.isPending}
+                    onClick={() => {
+                      if (window.confirm('Withdraw this approved proposal? Its history will be kept, but its advisor assignment will end.')) {
+                        withdrawMutation.mutate(project.groupId)
+                      }
+                    }}>
+                    Withdraw proposal
+                  </button>
+                )}
               </div>
+            )}
+            {(status === 'approved' || status === 'submitted') && project.advisorName && (
+              <p className="muted-copy">An advisor has been assigned; title editing and deletion are now locked.</p>
             )}
             {status === 'approved' && !project.isGroupLeader && (
               <p className="muted-copy">Only the group leader can edit or withdraw the approved proposal.</p>
@@ -187,10 +211,13 @@ export default function ProjectSubmissionPage() {
                       : similarityCheck.autoApproval.automaticallyRejected
                         ? 'Automatically rejected'
                         : 'Similarity decision pending'}
+                    {similarityCheck.autoApproval.similarityClass
+                      ? ` · class: ${similarityCheck.autoApproval.similarityClass}`
+                      : ''}
                     {similarityCheck.comparisons.length
                       ? ` · highest similarity ${similarityPercent(similarityCheck.autoApproval.highestSimilarity)}`
                       : ' · no approved projects were available to compare'}
-                    {` · similarity threshold ${similarityCheck.autoApproval.thresholdPercent}%`}
+                    {` · potential ${similarityCheck.autoApproval.potentialThresholdPercent ?? 35}% / high ${similarityCheck.autoApproval.thresholdPercent}%`}
                   </p>
                 )}
                 {similarityCheck.autoApproval?.automaticallyApproved && (
@@ -199,7 +226,7 @@ export default function ProjectSubmissionPage() {
                 {similarityCheck.comparisons.length > 0 ? (
                   <ul>{similarityCheck.comparisons.slice(0, 5).map((comparison) => (
                     <li key={comparison.title}>
-                      {comparison.title} · {similarityPercent(comparison.score)} similarity
+                      {comparison.title} · {similarityPercent(comparison.score)} ({comparison.similarityClass ?? 'advisory'})
                     </li>
                   ))}</ul>
                 ) : <p className="muted-copy">Nothing to compare yet.</p>}

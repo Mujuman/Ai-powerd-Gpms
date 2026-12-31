@@ -49,10 +49,22 @@ export const updateStaffSchema = z.object({
   interests: z.string().trim().min(1, 'Interests are required').max(2000).optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, 'At least one field is required')
 
+export const updateAdvisorWorkloadSchema = z.object({
+  maxGroups: z.number().int().min(1).max(50),
+}).strict()
+
 export const assignAdvisorSchema = z.object({
   departmentId: uuid.optional(),
   advisorUserId: uuid,
 }).strict()
+
+export const respondAdvisorAssignmentSchema = z.object({
+  decision: z.enum(['accepted', 'rejected']),
+  note: z.string().trim().max(2000).optional().default(''),
+}).strict().refine((value) => value.decision !== 'rejected' || value.note.length > 0, {
+  path: ['note'],
+  message: 'Provide a reason when declining an advisor assignment',
+})
 
 export const createDefenseSchema = z.object({
   departmentId: uuid.optional(),
@@ -60,12 +72,14 @@ export const createDefenseSchema = z.object({
   defenseType: z.enum(['proposal', 'progress', 'final']).default('proposal'),
   scheduledAt: z.string().datetime({ offset: true }),
   venue: z.string().trim().min(1).max(160),
+  chairpersonName: z.string().trim().max(160).optional().default(''),
   notes: z.string().trim().max(4000).optional().default(''),
 }).strict()
 
 export const updateDefenseSchema = z.object({
   scheduledAt: z.string().datetime({ offset: true }).optional(),
   venue: z.string().trim().min(1).max(160).optional(),
+  chairpersonName: z.string().trim().max(160).nullable().optional(),
   notes: z.string().trim().max(4000).optional(),
 }).strict().refine((value) => Object.keys(value).length > 0, 'At least one field is required')
 
@@ -104,4 +118,22 @@ export const saveAdvisorMarksSchema = z.object({
 
 export const assignChairpersonSchema = z.object({
   examinerUserId: uuid,
+}).strict()
+
+export const approveResultsSchema = z.object({
+  departmentId: uuid.optional(),
+  groupId: uuid.optional(),
+  studentUserId: uuid.optional(),
+  approveAllReady: z.boolean().optional().default(false),
+}).strict().refine(
+  (value) => value.approveAllReady || (Boolean(value.groupId) && Boolean(value.studentUserId)),
+  { message: 'Specify a student and group, or set approveAllReady to true' },
+)
+
+export const overrideResultSchema = z.object({
+  departmentId: uuid.optional(),
+  advisorMark: z.number().min(0).max(100).nullable().optional(),
+  examiner1Mark: z.number().min(0).max(100).nullable().optional(),
+  examiner2Mark: z.number().min(0).max(100).nullable().optional(),
+  reason: z.string().trim().min(5, 'A reason is required to modify an approved or locked result').max(2000),
 }).strict()

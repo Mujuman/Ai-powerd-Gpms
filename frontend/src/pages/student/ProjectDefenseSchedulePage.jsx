@@ -32,6 +32,9 @@ export default function ProjectDefenseSchedulePage() {
               <td>{schedule.groupName}</td><td>{schedule.defenseType}</td>
               <td>{new Date(schedule.scheduledAt).toLocaleString()}</td><td>{schedule.venue}</td><td>{schedule.status}</td>
               <td>
+                {schedule.chairpersonName && (
+                  <p><strong>Chairperson:</strong> {schedule.chairpersonName}</p>
+                )}
                 {schedule.examiners?.map((examiner) => (
                   <p key={examiner.userId}>
                     {examiner.fullName} · {examiner.assignmentMethod === 'ai' ? 'AI assigned' : 'assigned'}

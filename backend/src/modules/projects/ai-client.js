@@ -6,6 +6,50 @@ const STOP_WORDS = new Set([
   'is', 'it', 'of', 'on', 'or', 'that', 'the', 'this', 'to', 'with',
 ])
 
+function requireAiServiceToken() {
+  if (!config.aiServiceToken
+    || config.aiServiceToken === 'replace-with-a-separate-random-internal-token') {
+    throw new HttpError(
+      503,
+      'Set AI_SERVICE_TOKEN in backend/.env and the AI service process to the same private value',
+    )
+  }
+}
+
+function aiServiceBaseUrl() {
+  return config.aiServiceUrl.replace(/\/+$/, '')
+}
+
+async function callAiService(path, { method = 'POST', body, timeoutMs = 60000, timeoutMessage, unavailableMessage }) {
+  requireAiServiceToken()
+  let response
+  try {
+    response = await fetch(`${aiServiceBaseUrl()}${path}`, {
+      method,
+      headers: {
+        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        'X-AI-Service-Token': config.aiServiceToken,
+      },
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  } catch (error) {
+    if (error.name === 'TimeoutError' || error.name === 'AbortError') {
+      throw new HttpError(503, timeoutMessage)
+    }
+    throw new HttpError(503, unavailableMessage)
+  }
+
+  const result = await response.json().catch(() => null)
+  if (!response.ok) {
+    const message = typeof result?.detail === 'string'
+      ? result.detail
+      : 'AI service rejected the request'
+    throw new HttpError(response.status === 503 ? 503 : response.status === 404 ? 404 : 502, message)
+  }
+  return result
+}
+
 export function localTfidfSimilarity(items, pairs) {
   const documents = items.map(({ text }) => {
     const terms = String(text).toLocaleLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []
@@ -58,7 +102,7 @@ export async function analyzeSimilarity(items, pairs) {
 
   let response
   try {
-    response = await fetch(`${config.aiServiceUrl.replace(/\/+$/, '')}/api/v1/similarity`, {
+    response = await fetch(`${aiServiceBaseUrl()}/api/v1/similarity`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -104,17 +148,11 @@ export async function analyzeSimilarity(items, pairs) {
 }
 
 export async function generateProjectTitles(preferences) {
-  if (!config.aiServiceToken
-    || config.aiServiceToken === 'replace-with-a-separate-random-internal-token') {
-    throw new HttpError(
-      503,
-      'Set AI_SERVICE_TOKEN in backend/.env and the AI service process to the same private value',
-    )
-  }
+  requireAiServiceToken()
 
   let response
   try {
-    response = await fetch(`${config.aiServiceUrl.replace(/\/+$/, '')}/api/v1/title-recommendations`, {
+    response = await fetch(`${aiServiceBaseUrl()}/api/v1/title-recommendations`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -125,7 +163,7 @@ export async function generateProjectTitles(preferences) {
     })
   } catch (error) {
     if (error.name === 'TimeoutError' || error.name === 'AbortError') {
-      throw new HttpError(503, 'Local title generation timed out while loading or running FLAN-T5')
+      throw new HttpError(503, 'Local title generation timed out while loading or running the Ollama Llama 3.2 model')
     }
     throw new HttpError(
       503,
@@ -152,4 +190,59 @@ export async function generateProjectTitles(preferences) {
     modelName: result.modelName,
     suggestions: result.suggestions.map((title) => title.trim()),
   }
+}
+
+export async function searchSimilarity({ query, items, topK = 10, minScore = -1 }) {
+  return callAiService('/api/v1/similarity/search', {
+    body: { query, items, topK, minScore },
+    timeoutMs: 60000,
+    timeoutMessage: 'AI similarity search timed out',
+    unavailableMessage: 'AI similarity search service is unavailable',
+  })
+}
+
+export async function matchStaffWithAi({ projects, staff, topK }) {
+  return callAiService('/api/v1/match-staff', {
+    body: { projects, staff, ...(topK ? { topK } : {}) },
+    timeoutMs: 60000,
+    timeoutMessage: 'AI staff matching timed out',
+    unavailableMessage: 'AI staff matching service is unavailable',
+  })
+}
+
+export async function requestDocumentSummary({ filename, contentBase64, text, documentTitle }) {
+  return callAiService('/api/v1/summarize', {
+    body: {
+      ...(filename ? { filename } : {}),
+      ...(contentBase64 ? { contentBase64 } : {}),
+      ...(text ? { text } : {}),
+      ...(documentTitle ? { documentTitle } : {}),
+    },
+    timeoutMs: 30000,
+    timeoutMessage: 'Could not enqueue document summarization in time',
+    unavailableMessage: 'AI summarization service is unavailable; ensure the AI service and Ollama are running',
+  })
+}
+
+export async function getSummaryJobStatus(taskId) {
+  return callAiService(`/api/v1/summarize/${encodeURIComponent(taskId)}`, {
+    method: 'GET',
+    timeoutMs: 15000,
+    timeoutMessage: 'Checking summarization status timed out',
+    unavailableMessage: 'AI summarization service is unavailable',
+  })
+}
+
+export async function requestGrammarCheck({ filename, contentBase64, text, language = 'en-US' }) {
+  return callAiService('/api/v1/grammar-check', {
+    body: {
+      ...(filename ? { filename } : {}),
+      ...(contentBase64 ? { contentBase64 } : {}),
+      ...(text ? { text } : {}),
+      language,
+    },
+    timeoutMs: 60000,
+    timeoutMessage: 'Grammar check timed out',
+    unavailableMessage: 'AI grammar-check service is unavailable',
+  })
 }

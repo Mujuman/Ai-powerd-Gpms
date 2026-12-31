@@ -593,8 +593,17 @@ export async function getRules(databasePool, departmentId) {
     'SELECT rules_json AS rules FROM academic_rules WHERE department_id = ?',
     [departmentId],
   )
-  const rules = rows[0]?.rules ?? { eligibility: {}, grouping: {} }
-  return typeof rules === 'string' ? JSON.parse(rules) : rules
+  const raw = rows[0]?.rules ?? { eligibility: {}, grouping: {}, similarity: {} }
+  const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw
+  return {
+    eligibility: parsed.eligibility ?? {},
+    grouping: parsed.grouping ?? {},
+    similarity: {
+      potentialThreshold: 0.35,
+      highThreshold: 0.50,
+      ...(parsed.similarity ?? {}),
+    },
+  }
 }
 
 export async function saveRules(connection, departmentId, rules, actorId) {

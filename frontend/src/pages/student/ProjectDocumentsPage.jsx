@@ -16,14 +16,21 @@ export default function ProjectDocumentsPage() {
     queryFn: async () => (await api.get('/projects/mine/defenses')).data.data,
     refetchInterval: 15000,
   })
+  const templatesQuery = useQuery({
+    queryKey: ['department-templates-student'],
+    queryFn: async () => (await api.get('/projects/templates')).data.data,
+  })
   const projects = projectsQuery.data ?? []
+  const templates = templatesQuery.data ?? []
 
   return (
     <div className="page-content">
       <div className="page-header">
         <div>
           <h1 className="page-title">Project documents</h1>
-          <p className="page-subtitle">Upload documents for your advisor and submit defense corrections when requested.</p>
+          <p className="page-subtitle">
+            Upload proposals, research, progress, and final documents with automated template verification and feedback tracking.
+          </p>
         </div>
       </div>
       {projectsQuery.isError && <div className="table-error" role="alert">
@@ -32,6 +39,23 @@ export default function ProjectDocumentsPage() {
       {defensesQuery.isError && <div className="table-error" role="alert">
         {message(defensesQuery.error, 'Could not check defense correction requirements')}
       </div>}
+
+      {templates.length > 0 && (
+        <section className="academic-card">
+          <h2 className="section-title">Active department template requirements</h2>
+          <div className="template-summary-grid">
+            {templates.map((tpl) => (
+              <div key={tpl.id} className="template-summary-chip">
+                <strong>{tpl.title}</strong>
+                <span className="muted-copy">
+                  {tpl.documentCategory.replaceAll('_', ' ')} · Min {tpl.minWordCount} words · Sections: {tpl.requiredSections.join(', ')}
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+
       {projectsQuery.isLoading && <div className="table-loading" aria-busy="true">Loading project groups…</div>}
       {projects.map((project) => (
         <section className="academic-card" key={project.groupId}>
