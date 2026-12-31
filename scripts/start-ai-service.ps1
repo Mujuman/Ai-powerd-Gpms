@@ -1,3 +1,8 @@
+param(
+  [int]$Port = 0,
+  [switch]$NoReload
+)
+
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $envFile = Join-Path $root 'backend\.env'
@@ -47,6 +52,23 @@ foreach ($optionalKey in @('OLLAMA_URL', 'OLLAMA_MODEL', 'REDIS_URL', 'AI_EMBEDD
   }
 }
 
+if ($Port -le 0) {
+  $envPort = $env:AI_SERVICE_PORT
+  if ([string]::IsNullOrWhiteSpace($envPort)) {
+    $aiUrl = $env:AI_SERVICE_URL
+    if ([string]::IsNullOrWhiteSpace($aiUrl)) {
+      $aiUrl = Read-EnvValue -FilePath $envFile -Key 'AI_SERVICE_URL'
+    }
+    if ($aiUrl -match ':(\d+)(?:/|$)') {
+      $Port = [int]$Matches[1]
+    } else {
+      $Port = 8000
+    }
+  } else {
+    $Port = [int]$envPort
+  }
+}
+
 $python = Join-Path $aiServicePath '.venv\Scripts\python.exe'
 if (-not (Test-Path $python)) {
   throw 'AI service virtual environment is missing. Run scripts\setup-windows.ps1 first.'
@@ -54,5 +76,11 @@ if (-not (Test-Path $python)) {
 
 $env:AI_SERVICE_TOKEN = $token
 Set-Location $aiServicePath
-& $python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+Write-Host "Starting AI service on http://127.0.0.1:$Port"
+$uvicornArgs = @('-m', 'uvicorn', 'app.main:app')
+if (-not $NoReload) {
+  $uvicornArgs += '--reload'
+}
+$uvicornArgs += @('--host', '127.0.0.1', '--port', "$Port")
+& $python @uvicornArgs
 exit $LASTEXITCODE
