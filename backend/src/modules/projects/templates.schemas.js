@@ -33,7 +33,7 @@ export const uploadTemplateBodySchema = z.object({
 }).strict()
 
 const headingRuleSchema = z.object({
-  text: z.string().trim().min(1).max(200),
+  text: z.string().trim().min(1).max(300),
   level: z.number().int().min(1).max(6).optional().default(1),
   numbering: z.string().trim().max(40).nullable().optional(),
   required: z.boolean().optional().default(true),
@@ -46,6 +46,7 @@ const requiredElementSchema = z.object({
   label: z.string().trim().min(1).max(120),
   required: z.boolean(),
   detected: z.boolean().optional(),
+  present: z.boolean().optional(),
   page: z.number().int().min(1).nullable().optional(),
   confidence: z.enum(['high', 'medium', 'low']).optional(),
 }).passthrough()
@@ -57,8 +58,8 @@ export const confirmProfileSchema = z.object({
     sourceFormat: z.enum(['pdf', 'docx']),
     documentCategory: z.string().max(64).optional(),
     extractionNotice: z.string().max(500).nullable().optional(),
-    headings: z.array(headingRuleSchema).max(100),
-    requiredElements: z.array(requiredElementSchema).min(1).max(25),
+    headings: z.array(headingRuleSchema).max(500),
+    requiredElements: z.array(requiredElementSchema).min(1).max(50),
     limits: z.object({
       statedMinPages: z.number().int().min(1).max(2000).nullable().optional(),
       statedMaxPages: z.number().int().min(1).max(2000).nullable().optional(),

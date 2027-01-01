@@ -140,8 +140,9 @@ export default function TemplatesPage() {
           ...editorState.confirmedProfile,
           headings: editorState.confirmedProfile.headings
             .filter((h) => h.text.trim())
-            .map((h) => ({
+            .map((h, idx) => ({
               ...h,
+              order: idx + 1,
               text: h.text.trim(),
               level: Number(h.level || 1),
               numbering: h.numbering ? String(h.numbering).trim() : null,
