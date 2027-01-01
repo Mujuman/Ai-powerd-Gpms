@@ -33,19 +33,19 @@ const WORK_AREAS = [
   },
   {
     title: 'Advisor assignments',
-    description: 'Assign active academic advisors to approved project groups.',
+    description: 'Review AI advisor recommendations (accept or reject) or assign advisors manually.',
     icon: UsersRound,
     status: 'Available',
     to: '/head/advisor-assignments',
-    tasks: ['View current assignments', 'Assign or reassign advisors'],
+    tasks: ['Generate AI advisor recommendations', 'Accept, reject, or manually assign advisors'],
   },
   {
     title: 'Examiner assignments',
-    description: 'Use AI to assign two examiners to scheduled final defenses.',
+    description: 'Review AI examiner recommendations for final defenses and accept, reject, or pick manually.',
     icon: ClipboardCheck,
     status: 'Available',
     to: '/head/examiner-assignments',
-    tasks: ['Compare approved project titles and descriptions', 'Assign two active examiners'],
+    tasks: ['Compare project topics excluding group advisor', 'Confirm two active examiners'],
   },
   {
     title: 'Project progress',
@@ -65,11 +65,11 @@ const WORK_AREAS = [
   },
   {
     title: 'Document templates',
-    description: 'Configure required sections, word counts, and allowed formats per project document stage.',
+    description: 'Upload PDF, DOCX, or DOC templates, confirm extracted checklists, and activate stage versions.',
     icon: FileCheck2,
     status: 'Available',
     to: '/head/templates',
-    tasks: ['Define template rules', 'Manage active stage templates'],
+    tasks: ['Upload department template files', 'Confirm rules & activate versions'],
   },
   {
     title: 'Department rules',

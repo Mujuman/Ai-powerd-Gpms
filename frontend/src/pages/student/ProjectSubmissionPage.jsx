@@ -135,8 +135,11 @@ export default function ProjectSubmissionPage() {
                 {status ?? 'Not submitted'}
               </span>
             </div>
+            {advisorAssignment?.status === 'pending_head_review' && (
+              <p className="muted-copy">Advisor assignment is awaiting Department Head confirmation.</p>
+            )}
             {advisorAssignment?.status === 'assigned' && (
-              <p className="muted-copy">AI automatically assigned advisor: {advisorAssignment.advisorName}</p>
+              <p className="muted-copy">Advisor: {advisorAssignment.advisorName}</p>
             )}
             {advisorAssignment?.status === 'unassigned' && (
               <p className="table-error" role="alert">{advisorAssignment.reason}</p>
