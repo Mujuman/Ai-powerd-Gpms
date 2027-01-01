@@ -25,6 +25,10 @@ import AdvisorDashboard from './pages/advisor/AdvisorDashboard'
 import AdvisorProjectsPage from './pages/advisor/ProjectsPage'
 import AdvisorChatPage from './pages/advisor/AdvisorChatPage'
 import AdvisorDocumentReviewPage from './pages/advisor/DocumentReviewPage'
+import AdvisorTemplateCheckPage from './pages/advisor/DocumentTemplateCheckPage'
+import AdvisorGrammarCheckPage from './pages/advisor/DocumentGrammarCheckPage'
+import AdvisorDocumentSummaryPage from './pages/advisor/DocumentSummaryPage'
+import AdvisorDocumentComparePage from './pages/advisor/DocumentComparePage'
 import ExaminerDashboard from './pages/examiner/ExaminerDashboard'
 import ExaminerDefensesPage from './pages/examiner/DefensesPage'
 import StudentDashboard from './pages/student/StudentDashboard'
@@ -111,6 +115,10 @@ export const router = createBrowserRouter([
                   { path: 'dashboard', element: <AdvisorDashboard /> },
                   { path: 'projects', element: <AdvisorProjectsPage /> },
                   { path: 'documents', element: <AdvisorDocumentReviewPage /> },
+                  { path: 'documents/template-check', element: <AdvisorTemplateCheckPage /> },
+                  { path: 'documents/grammar-check', element: <AdvisorGrammarCheckPage /> },
+                  { path: 'documents/summary', element: <AdvisorDocumentSummaryPage /> },
+                  { path: 'documents/compare', element: <AdvisorDocumentComparePage /> },
                   { path: 'chat', element: <AdvisorChatPage /> },
                 ],
               },

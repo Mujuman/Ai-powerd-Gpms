@@ -11,6 +11,7 @@ import {
   FileCheck2,
   FileText,
   FolderKanban,
+  GitCompare,
   GraduationCap,
   KeyRound,
   LayoutDashboard,
@@ -19,6 +20,8 @@ import {
   Menu,
   MessageCircle,
   SlidersHorizontal,
+  Sparkles,
+  SpellCheck,
   UsersRound,
   X,
 } from 'lucide-react'
@@ -51,7 +54,11 @@ const NAV_LINKS = {
   academic_advisor: [
     { label: 'Dashboard', to: '/advisor/dashboard', icon: LayoutDashboard },
     { label: 'Assigned projects', to: '/advisor/projects', icon: FolderKanban },
-    { label: 'Document review', to: '/advisor/documents', icon: FileCheck2 },
+    { label: 'Document review', to: '/advisor/documents', end: true, icon: FileCheck2 },
+    { label: 'Template check', to: '/advisor/documents/template-check', icon: ClipboardCheck },
+    { label: 'Grammar check', to: '/advisor/documents/grammar-check', icon: SpellCheck },
+    { label: 'AI summary', to: '/advisor/documents/summary', icon: Sparkles },
+    { label: 'Version compare', to: '/advisor/documents/compare', icon: GitCompare },
     { label: 'Student project chat', to: '/advisor/chat', icon: MessageCircle },
   ],
   examiner: [

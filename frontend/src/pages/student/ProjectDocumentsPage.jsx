@@ -16,12 +16,7 @@ export default function ProjectDocumentsPage() {
     queryFn: async () => (await api.get('/projects/mine/defenses')).data.data,
     refetchInterval: 15000,
   })
-  const templatesQuery = useQuery({
-    queryKey: ['department-templates-student'],
-    queryFn: async () => (await api.get('/projects/templates')).data.data,
-  })
   const projects = projectsQuery.data ?? []
-  const templates = templatesQuery.data ?? []
 
   return (
     <div className="page-content">
@@ -29,7 +24,7 @@ export default function ProjectDocumentsPage() {
         <div>
           <h1 className="page-title">Project documents</h1>
           <p className="page-subtitle">
-            Upload proposals, research, progress, and final documents with automated template verification and feedback tracking.
+            Upload proposals, research documents, progress reports, and final reports, and respond to advisor feedback items.
           </p>
         </div>
       </div>
@@ -39,22 +34,6 @@ export default function ProjectDocumentsPage() {
       {defensesQuery.isError && <div className="table-error" role="alert">
         {message(defensesQuery.error, 'Could not check defense correction requirements')}
       </div>}
-
-      {templates.length > 0 && (
-        <section className="academic-card">
-          <h2 className="section-title">Active department template requirements</h2>
-          <div className="template-summary-grid">
-            {templates.map((tpl) => (
-              <div key={tpl.id} className="template-summary-chip">
-                <strong>{tpl.title}</strong>
-                <span className="muted-copy">
-                  {tpl.documentCategory.replaceAll('_', ' ')} · Min {tpl.minWordCount} words · Sections: {tpl.requiredSections.join(', ')}
-                </span>
-              </div>
-            ))}
-          </div>
-        </section>
-      )}
 
       {projectsQuery.isLoading && <div className="table-loading" aria-busy="true">Loading project groups…</div>}
       {projects.map((project) => (
@@ -70,8 +49,10 @@ export default function ProjectDocumentsPage() {
           />
         </section>
       ))}
-      {!projectsQuery.isLoading && !projectsQuery.isError && projects.length === 0 && (
-        <section className="academic-card"><p className="muted-copy">There are no active project groups for document uploads.</p></section>
+      {!projectsQuery.isLoading && projects.length === 0 && (
+        <section className="academic-card">
+          <p className="muted-copy">Your active project group documents will appear here once a group is created.</p>
+        </section>
       )}
     </div>
   )
