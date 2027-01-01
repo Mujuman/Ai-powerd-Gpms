@@ -42,6 +42,12 @@ async function callAiService(path, { method = 'POST', body, timeoutMs = 60000, t
 
   const result = await response.json().catch(() => null)
   if (!response.ok) {
+    if (response.status === 404 && (!result?.detail || result.detail === 'Not Found')) {
+      throw new HttpError(
+        502,
+        `AI service endpoint ${path} was not found on ${aiServiceBaseUrl()}. Restart the AI service so the latest routes are loaded.`,
+      )
+    }
     const message = typeof result?.detail === 'string'
       ? result.detail
       : 'AI service rejected the request'
