@@ -25,6 +25,10 @@ import {
   listDepartmentGroups,
   deleteDefenseSchedule,
 } from '../src/modules/projects/projects.repository.js'
+import {
+  deleteNotificationForUser,
+  deleteAllNotificationsForUser,
+} from '../src/modules/notifications/notifications.repository.js'
 import { pool } from '../src/database/pool.js'
 import { up as auditTriggerMigration } from '../src/database/migrations/023_append_only_audit_logs.js'
 
@@ -278,4 +282,19 @@ test('student document deletion enforces student role, defense schedule delete r
   await listDepartmentGroups(spyConn, 'dept-1')
   assert.match(repoQueries[2], /CASE WHEN ps\.status IN \('withdrawn', 'rejected'\) THEN NULL ELSE ps\.title END/)
   assert.match(repoQueries[2], /CASE WHEN ps\.status IN \('withdrawn', 'rejected'\) THEN NULL ELSE ps\.description END/)
+
+  const notifQueries = []
+  const notifPool = {
+    async execute(sql, params) {
+      notifQueries.push({ sql, params })
+      return [{ affectedRows: 1 }]
+    },
+  }
+  assert.equal(await deleteNotificationForUser(notifPool, 'n-1', 'u-1'), true)
+  assert.match(notifQueries[0].sql, /DELETE FROM notifications WHERE id = \? AND user_id = \?/)
+  assert.deepEqual(notifQueries[0].params, ['n-1', 'u-1'])
+
+  assert.equal(await deleteAllNotificationsForUser(notifPool, 'u-1'), 1)
+  assert.match(notifQueries[1].sql, /DELETE FROM notifications WHERE user_id = \?/)
+  assert.deepEqual(notifQueries[1].params, ['u-1'])
 })

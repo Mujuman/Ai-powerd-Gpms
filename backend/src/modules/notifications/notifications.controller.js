@@ -40,4 +40,15 @@ export const notificationsController = {
       response.json({ success: true, data: await service.markAllAsRead(request.user.id) })
     } catch (error) { next(error) }
   },
+  remove: async (request, response, next) => {
+    try {
+      const id = parse(uuid, request.params.notificationId)
+      response.json({ success: true, data: await service.deleteNotification(id, request.user.id) })
+    } catch (error) { next(error) }
+  },
+  clearAll: async (request, response, next) => {
+    try {
+      response.json({ success: true, data: await service.clearAllNotifications(request.user.id) })
+    } catch (error) { next(error) }
+  },
 }

@@ -51,3 +51,14 @@ export async function markAllAsRead(userId) {
   await repository.markAllNotificationsRead(pool, userId)
   return { unreadCount: 0 }
 }
+
+export async function deleteNotification(notificationId, userId) {
+  const deleted = await repository.deleteNotificationForUser(pool, notificationId, userId)
+  if (!deleted) throw new HttpError(404, 'Notification not found')
+  return { deleted: true, id: notificationId }
+}
+
+export async function clearAllNotifications(userId) {
+  const deletedCount = await repository.deleteAllNotificationsForUser(pool, userId)
+  return { cleared: true, deletedCount }
+}

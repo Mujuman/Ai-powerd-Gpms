@@ -6,6 +6,7 @@ import {
   CheckCheck,
   ChevronRight,
   FolderOpen,
+  Trash2,
 } from 'lucide-react'
 import { Link, useLocation } from 'react-router-dom'
 import api from '../../lib/api'
@@ -205,6 +206,18 @@ export function NotificationBell() {
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['my-notifications'] }),
   })
 
+  const deleteNotificationMutation = useMutation({
+    meta: { toast: false },
+    mutationFn: async (id) => (await api.delete(`/notifications/${id}`)).data.data,
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['my-notifications'] }),
+  })
+
+  const clearAllMutation = useMutation({
+    meta: { toast: false },
+    mutationFn: async () => (await api.delete('/notifications')).data.data,
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['my-notifications'] }),
+  })
+
   const items = notificationsQuery.data?.items ?? []
   const unreadCount = notificationsQuery.data?.unreadCount ?? 0
 
@@ -230,16 +243,28 @@ export function NotificationBell() {
         <div className="ui-notif-popover" role="region" aria-label="Notifications panel">
           <div className="ui-notif-header">
             <strong>Notifications</strong>
-            {unreadCount > 0 && (
-              <button
-                type="button"
-                className="ui-notif-markall"
-                disabled={markAllMutation.isPending}
-                onClick={() => markAllMutation.mutate()}
-              >
-                <CheckCheck size={14} /> Mark all read
-              </button>
-            )}
+            <div className="ui-notif-header-actions">
+              {unreadCount > 0 && (
+                <button
+                  type="button"
+                  className="ui-notif-markall"
+                  disabled={markAllMutation.isPending}
+                  onClick={() => markAllMutation.mutate()}
+                >
+                  <CheckCheck size={14} /> Mark all read
+                </button>
+              )}
+              {items.length > 0 && (
+                <button
+                  type="button"
+                  className="ui-notif-clearall"
+                  disabled={clearAllMutation.isPending}
+                  onClick={() => clearAllMutation.mutate()}
+                >
+                  <Trash2 size={13} /> Clear all
+                </button>
+              )}
+            </div>
           </div>
           <div className="ui-notif-list">
             {items.length === 0 ? (
@@ -251,16 +276,29 @@ export function NotificationBell() {
               >
                 <div className="ui-notif-item-top">
                   <strong>{item.title}</strong>
-                  {!item.isRead && (
+                  <div className="ui-notif-item-actions">
+                    {!item.isRead && (
+                      <button
+                        type="button"
+                        className="ui-notif-read-btn"
+                        aria-label="Mark notification as read"
+                        title="Mark as read"
+                        onClick={() => markReadMutation.mutate(item.id)}
+                      >
+                        <Check size={14} />
+                      </button>
+                    )}
                     <button
                       type="button"
-                      className="ui-notif-read-btn"
-                      aria-label="Mark notification as read"
-                      onClick={() => markReadMutation.mutate(item.id)}
+                      className="ui-notif-delete-btn"
+                      aria-label="Delete notification"
+                      title="Delete notification"
+                      disabled={deleteNotificationMutation.isPending}
+                      onClick={() => deleteNotificationMutation.mutate(item.id)}
                     >
-                      <Check size={14} />
+                      <Trash2 size={13} />
                     </button>
-                  )}
+                  </div>
                 </div>
                 <p>{item.message}</p>
                 <div className="ui-notif-item-meta">

@@ -60,6 +60,22 @@ export async function markAllNotificationsRead(databasePool, userId) {
   )
 }
 
+export async function deleteNotificationForUser(databasePool, notificationId, userId) {
+  const [result] = await databasePool.execute(
+    'DELETE FROM notifications WHERE id = ? AND user_id = ?',
+    [notificationId, userId],
+  )
+  return result.affectedRows > 0
+}
+
+export async function deleteAllNotificationsForUser(databasePool, userId) {
+  const [result] = await databasePool.execute(
+    'DELETE FROM notifications WHERE user_id = ?',
+    [userId],
+  )
+  return Number(result.affectedRows ?? 0)
+}
+
 export async function listDepartmentHeadIds(connection, departmentId) {
   const [rows] = await connection.execute(
     `SELECT u.id AS userId
