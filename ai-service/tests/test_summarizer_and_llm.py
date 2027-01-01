@@ -134,13 +134,15 @@ class LlmAndSummarizerTests(unittest.TestCase):
             with self.assertRaises(JavaRuntimeMissingError):
                 check_grammar(req)
 
-        with patch("app.main.check_grammar", side_effect=JavaRuntimeMissingError("Java required")):
+        with patch("app.grammar.check_grammar", side_effect=JavaRuntimeMissingError("Java required")):
             from app.main import grammar_check
             with self.assertRaises(HTTPException) as ctx:
                 grammar_check(req, "expected")
             self.assertEqual(ctx.exception.status_code, 503)
 
     def test_grammar_check_with_mocked_languagetool(self):
+        import sys
+        import types
         from app.grammar import GrammarCheckRequest, check_grammar
 
         class FakeMatch:
@@ -162,8 +164,9 @@ class LlmAndSummarizerTests(unittest.TestCase):
             def close(self):
                 pass
 
+        fake_module = types.SimpleNamespace(LanguageTool=FakeTool)
         req = GrammarCheckRequest(text="This is a sampl sentence.", language="en-US")
-        with patch("app.grammar._build_languagetool", return_value=FakeTool("en-US")):
+        with patch.dict(sys.modules, {"language_tool_python": fake_module}):
             res = check_grammar(req)
 
         self.assertEqual(res["engine"], "language_tool_python")
@@ -200,9 +203,10 @@ class LlmAndSummarizerTests(unittest.TestCase):
                 version=2,
             ),
         )
-        diff_result = summarizer.compare_documents_sync(req)
-        self.assertIn("similarityPercent", diff_result)
-        self.assertGreater(diff_result["addedCount"], 0)
+        with patch("app.embeddings.compute_pair_scores", return_value=("mock-minilm", [{"leftId": "left", "rightId": "right", "score": 0.72}])):
+            diff_result = summarizer.compare_documents_sync(req)
+        self.assertEqual(diff_result["similarityScore"], 0.72)
+        self.assertGreater(diff_result["totalAddedCount"], 0)
         self.assertEqual(diff_result["left"]["version"], 1)
         self.assertEqual(diff_result["right"]["version"], 2)
 

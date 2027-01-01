@@ -48,8 +48,8 @@ function emptyDraftProfile(tpl) {
         key: el.key,
         label: el.label,
         required: Boolean(el.required),
-        detected: Boolean(el.detected),
-        page: el.page ?? null,
+        present: Boolean(el.present ?? el.detected),
+        location: el.location ?? null,
         confidence: el.confidence || 'medium',
       })) : [],
       limits: {
@@ -60,7 +60,12 @@ function emptyDraftProfile(tpl) {
         observedPages: source.limits?.observedPages ?? null,
         observedWords: source.limits?.observedWords ?? null,
       },
-      formattingRules: source.formattingRules || { confidence: 'low' },
+      formattingRules: Array.isArray(source.formattingRules)
+        ? source.formattingRules.map((rule) => ({
+            ...rule,
+            enabled: rule.enabled !== false,
+          }))
+        : [],
     },
   }
 }
@@ -204,6 +209,18 @@ export default function TemplatesPage() {
         ...prev.confirmedProfile,
         requiredElements: prev.confirmedProfile.requiredElements.map((item) =>
           item.key === key ? { ...item, required: checked } : item,
+        ),
+      },
+    }))
+  }
+
+  function updateFormattingRule(key, enabled) {
+    setEditorState((prev) => ({
+      ...prev,
+      confirmedProfile: {
+        ...prev.confirmedProfile,
+        formattingRules: prev.confirmedProfile.formattingRules.map((rule) =>
+          rule.key === key ? { ...rule, enabled } : rule,
         ),
       },
     }))
@@ -476,8 +493,8 @@ export default function TemplatesPage() {
                       <span>
                         <strong>{item.label}</strong>
                         <span className="muted-copy">
-                          {item.detected ? ' Detected in uploaded file' : ' Not detected automatically'}
-                          {item.page ? ` (p.${item.page})` : ''}
+                          {item.present ? ' Detected in uploaded file' : ' Not detected automatically'}
+                          {item.location ? ` (${item.location})` : ''}
                         </span>
                       </span>
                     </label>
@@ -487,28 +504,36 @@ export default function TemplatesPage() {
 
               <div>
                 <h3 className="section-title">Extracted formatting rules</h3>
-                <div className="template-format-summary">
-                  {[
-                    ['Paper size', editorState.confirmedProfile.formattingRules?.paperSize?.value, editorState.confirmedProfile.formattingRules?.paperSize?.confidence],
-                    ['Font family', editorState.confirmedProfile.formattingRules?.fontName?.value, editorState.confirmedProfile.formattingRules?.fontName?.confidence],
-                    ['Font size (pt)', editorState.confirmedProfile.formattingRules?.fontSizePt?.value, editorState.confirmedProfile.formattingRules?.fontSizePt?.confidence],
-                    ['Line spacing', editorState.confirmedProfile.formattingRules?.lineSpacing?.value, editorState.confirmedProfile.formattingRules?.lineSpacing?.confidence],
-                    ['Alignment', editorState.confirmedProfile.formattingRules?.alignment?.value, editorState.confirmedProfile.formattingRules?.alignment?.confidence],
-                    [
-                      'Margins (in)',
-                      editorState.confirmedProfile.formattingRules?.marginsInches?.value
-                        ? `T:${editorState.confirmedProfile.formattingRules.marginsInches.value.top} B:${editorState.confirmedProfile.formattingRules.marginsInches.value.bottom} L:${editorState.confirmedProfile.formattingRules.marginsInches.value.left} R:${editorState.confirmedProfile.formattingRules.marginsInches.value.right}`
-                        : null,
-                      editorState.confirmedProfile.formattingRules?.marginsInches?.confidence,
-                    ],
-                  ].map(([label, val, conf]) => (
-                    <div key={label} className="template-format-chip">
-                      <span className="muted-copy">{label}</span>
-                      <strong>{val ?? 'Not specified'}</strong>
-                      <StatusBadge status={conf || 'low'} label={`${conf || 'low'} confidence`} />
-                    </div>
-                  ))}
-                </div>
+                <p className="muted-copy">
+                  Uncheck any formatting rule you do not want enforced. Low-confidence rules generate warnings only.
+                </p>
+                {editorState.confirmedProfile.formattingRules.length === 0 ? (
+                  <p className="muted-copy">No formatting rules were extracted from this file.</p>
+                ) : (
+                  <div className="template-format-summary">
+                    {editorState.confirmedProfile.formattingRules.map((rule) => {
+                      const val = typeof rule.expected === 'object' && rule.expected !== null
+                        ? (rule.key === 'margins_inches'
+                            ? `T:${rule.expected.top} B:${rule.expected.bottom} L:${rule.expected.left} R:${rule.expected.right}`
+                            : JSON.stringify(rule.expected))
+                        : String(rule.expected ?? '—')
+                      return (
+                        <label key={rule.key} className="template-format-chip">
+                          <div className="action-row">
+                            <input
+                              type="checkbox"
+                              checked={rule.enabled !== false}
+                              onChange={(e) => updateFormattingRule(rule.key, e.target.checked)}
+                            />
+                            <span className="muted-copy">{rule.label}</span>
+                          </div>
+                          <strong>{val}</strong>
+                          <StatusBadge status={rule.confidence || 'low'} label={`${rule.confidence || 'low'} confidence`} />
+                        </label>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
 
               <div>

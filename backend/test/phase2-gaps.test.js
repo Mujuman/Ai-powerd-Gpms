@@ -9,7 +9,8 @@ import {
   evaluateSubmissionApproval,
 } from '../src/modules/projects/projects.service.js'
 import {
-  createTemplateSchema,
+  confirmProfileSchema,
+  uploadTemplateBodySchema,
 } from '../src/modules/projects/templates.schemas.js'
 import {
   feedbackItemAddressSchema,
@@ -94,13 +95,25 @@ test('similarity classification distinguishes low, potential, and high bands usi
 })
 
 test('new schemas enforce template, feedback, advisor response, and locked result override rules', () => {
-  assert.equal(createTemplateSchema.safeParse({
-    documentCategory: 'proposal',
-    title: 'Standard Proposal',
-    requiredSections: ['Abstract', 'Objectives'],
-    minWordCount: 100,
-    maxWordCount: 50,
+  assert.equal(uploadTemplateBodySchema.safeParse({
+    documentCategory: 'progress',
+    title: 'Progress form',
   }).success, false)
+
+  assert.equal(uploadTemplateBodySchema.safeParse({
+    documentCategory: 'proposal',
+    title: 'Standard Proposal Template',
+  }).success, true)
+
+  assert.equal(confirmProfileSchema.safeParse({
+    confirmedProfile: {
+      sourceFormat: 'docx',
+      headings: [{ text: '1. Introduction', level: 1, numbering: '1' }],
+      requiredElements: [{ key: 'abstract', label: 'Abstract', required: true }],
+      limits: { statedMinWords: 500, statedMaxWords: 5000 },
+      formattingRules: [{ key: 'body_font', expected: 'Times New Roman', enabled: true, confidence: 'high' }],
+    },
+  }).success, true)
 
   assert.equal(feedbackItemCreateSchema.safeParse({
     title: 'Clarify dataset',

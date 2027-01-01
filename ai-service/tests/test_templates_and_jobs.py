@@ -1,4 +1,3 @@
-import base64
 import io
 import os
 import sys
@@ -73,7 +72,6 @@ def _make_sample_docx(
 
 
 def _make_minimal_pdf(text: str = "Werabe University\n1. Introduction\nAbstract\nReferences\nPage 1") -> bytes:
-    # Build a valid single-page PDF with Helvetica text stream so pypdf can read it cleanly.
     safe_lines = [line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)") for line in text.splitlines()]
     stream_ops = ["BT", "/F1 12 Tf", "72 720 Td"]
     for idx, line in enumerate(safe_lines):
@@ -107,46 +105,41 @@ class TemplatesAndJobsTests(unittest.TestCase):
     def test_extract_profile_docx_and_pdf_confidence(self):
         docx_bytes = _make_sample_docx()
         docx_profile = templates_ai.extract_template_profile(
-            templates_ai.ExtractProfileRequest(
-                filename="dept_template.docx",
-                contentBase64=base64.b64encode(docx_bytes).decode("ascii"),
-                documentCategory="proposal",
-            )
+            "dept_template.docx",
+            docx_bytes,
+            document_category="proposal",
         )
         self.assertEqual(docx_profile["sourceFormat"], "docx")
         self.assertGreaterEqual(len(docx_profile["headings"]), 4)
-        self.assertEqual(docx_profile["headings"][2]["numbering"], "1.")
+        self.assertEqual(docx_profile["headings"][2]["numbering"], "1")
         req_map = {item["key"]: item for item in docx_profile["requiredElements"]}
         self.assertTrue(req_map["cover_page"]["required"])
         self.assertTrue(req_map["abstract"]["required"])
         self.assertEqual(docx_profile["limits"]["statedMaxPages"], 30)
         self.assertEqual(docx_profile["limits"]["statedMinWords"], 4000)
-        self.assertEqual(docx_profile["formattingRules"]["confidence"], "high")
-        self.assertEqual(docx_profile["formattingRules"]["paperSize"]["value"], "A4")
-        self.assertEqual(docx_profile["formattingRules"]["fontName"]["value"], "Times New Roman")
+
+        fmt_map = {item["key"]: item for item in docx_profile["formattingRules"]}
+        self.assertEqual(fmt_map["paper_size"]["confidence"], "high")
+        self.assertEqual(fmt_map["paper_size"]["expected"], "A4")
+        self.assertEqual(fmt_map["body_font"]["expected"], "Times New Roman")
 
         pdf_bytes = _make_minimal_pdf()
         pdf_profile = templates_ai.extract_template_profile(
-            templates_ai.ExtractProfileRequest(
-                filename="dept_template.pdf",
-                contentBase64=base64.b64encode(pdf_bytes).decode("ascii"),
-                documentCategory="final_report",
-            )
+            "dept_template.pdf",
+            pdf_bytes,
+            document_category="final_report",
         )
         self.assertEqual(pdf_profile["sourceFormat"], "pdf")
-        self.assertEqual(pdf_profile["formattingRules"]["confidence"], "low")
-        self.assertEqual(pdf_profile["formattingRules"]["paperSize"]["confidence"], "low")
+        pdf_fmt_map = {item["key"]: item for item in pdf_profile["formattingRules"]}
+        self.assertEqual(pdf_fmt_map["paper_size"]["confidence"], "low")
 
     def test_check_document_against_profile_deterministic_and_low_conf_warning(self):
         tpl_bytes = _make_sample_docx(font_name="Times New Roman", font_size_pt=12)
         tpl_profile = templates_ai.extract_template_profile(
-            templates_ai.ExtractProfileRequest(
-                filename="tpl.docx",
-                contentBase64=base64.b64encode(tpl_bytes).decode("ascii"),
-                documentCategory="proposal",
-            )
+            "tpl.docx",
+            tpl_bytes,
+            document_category="proposal",
         )
-        # Keep tight limits so deterministic rules pass cleanly except what we break in student_bytes
         tpl_profile["limits"]["statedMaxPages"] = 50
         tpl_profile["limits"]["statedMinWords"] = 5
 
@@ -162,68 +155,69 @@ class TemplatesAndJobsTests(unittest.TestCase):
             ],
         )
 
-        # Deterministic embeddings so semantic heading matching works without loading MiniLM
         vocab = {
+            "introduction": np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32),
             "1. introduction": np.array([1.0, 0.0, 0.0, 0.0], dtype=np.float32),
+            "literature review": np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32),
             "2. literature review": np.array([0.0, 1.0, 0.0, 0.0], dtype=np.float32),
+            "methodology": np.array([0.0, 0.0, 1.0, 0.0], dtype=np.float32),
             "3. methodology": np.array([0.0, 0.0, 1.0, 0.0], dtype=np.float32),
-            "3. methods & approach": np.array([0.0, 0.0, 0.96, 0.28], dtype=np.float32),
+            "methods & approach": np.array([0.0, 0.0, 0.96, 0.28], dtype=np.float32),
             "references": np.array([0.0, 0.0, 0.0, 1.0], dtype=np.float32),
         }
 
-        def fake_encode(texts):
+        def fake_encode(texts, use_cache=True):
             rows = []
             for t in texts:
                 key = t.strip().lower()
                 vec = vocab.get(key, np.array([0.2, 0.2, 0.2, 0.2], dtype=np.float32))
                 rows.append(vec / np.linalg.norm(vec))
-            return np.vstack(rows), "all-MiniLM-L6-v2"
+            return "all-MiniLM-L6-v2", np.vstack(rows)
 
-        mock_llm = ('{"fmt_font_name": "Switch body font to Times New Roman."}', "llama3.2")
+        mock_llm = ('{"fmt:body_font": "Switch body font to Times New Roman."}', "llama3.2")
         with (
             patch("app.templates_ai.encode_texts", side_effect=fake_encode),
             patch("app.templates_ai.ask", return_value=mock_llm),
         ):
             report = templates_ai.check_document_against_profile(
-                templates_ai.TemplateCheckRequest(
-                    filename="student.docx",
-                    contentBase64=base64.b64encode(student_bytes).decode("ascii"),
-                    confirmedProfile=tpl_profile,
-                    headingThreshold=0.60,
-                    includeAiExplanations=True,
-                )
+                "student.docx",
+                student_bytes,
+                tpl_profile,
+                heading_threshold=0.60,
+                include_ai_explanations=True,
             )
 
         by_id = {item["id"]: item for item in report["items"]}
         self.assertEqual(report["overallStatus"], "failed")
-        self.assertEqual(by_id["fmt_font_name"]["status"], "fail")
-        self.assertEqual(by_id["fmt_font_name"]["suggestion"], "Switch body font to Times New Roman.")
-        self.assertEqual(by_id["req_abstract"]["status"], "fail")
-        self.assertEqual(by_id["heading_order"]["status"], "warning")
+        self.assertEqual(by_id["fmt:body_font"]["status"], "fail")
+        self.assertEqual(by_id["fmt:body_font"]["suggestion"], "Switch body font to Times New Roman.")
+        self.assertEqual(by_id["elem:abstract"]["status"], "fail")
+        self.assertTrue(any(item["status"] == "warning" and item["category"] == "structure" for item in report["items"]))
 
-        # Verify low-confidence rules downgrade fail to warning even when values mismatch
         pdf_profile = templates_ai.extract_template_profile(
-            templates_ai.ExtractProfileRequest(
-                filename="tpl.pdf",
-                contentBase64=base64.b64encode(_make_minimal_pdf()).decode("ascii"),
-                documentCategory="proposal",
-            )
+            "tpl.pdf",
+            _make_minimal_pdf(),
+            document_category="proposal",
         )
-        pdf_profile["formattingRules"]["fontName"] = {"value": "Courier", "confidence": "low"}
+        pdf_profile["formattingRules"] = [{
+            "key": "body_font",
+            "label": "Body font family",
+            "expected": "Courier",
+            "enabled": True,
+            "confidence": "low",
+        }]
         with (
             patch("app.templates_ai.encode_texts", side_effect=fake_encode),
             patch("app.templates_ai.ask", return_value=('{}', "llama3.2")),
         ):
             low_report = templates_ai.check_document_against_profile(
-                templates_ai.TemplateCheckRequest(
-                    filename="student.docx",
-                    contentBase64=base64.b64encode(student_bytes).decode("ascii"),
-                    confirmedProfile=pdf_profile,
-                    includeAiExplanations=False,
-                )
+                "student.docx",
+                student_bytes,
+                pdf_profile,
+                include_ai_explanations=False,
             )
         low_by_id = {item["id"]: item for item in low_report["items"]}
-        self.assertEqual(low_by_id["fmt_font_name"]["status"], "warning")
+        self.assertEqual(low_by_id["fmt:body_font"]["status"], "warning")
 
     def test_generic_background_job_dispatch_thread_fallback(self):
         with tempfile.TemporaryDirectory() as tmpdir:
