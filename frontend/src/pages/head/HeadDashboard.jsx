@@ -73,7 +73,7 @@ const WORK_AREAS = [
   },
   {
     title: 'Department rules',
-    description: 'Set eligibility criteria, group sizes, advisor workload limits, and similarity thresholds.',
+    description: 'Configure group sizes, advisor workload limits, and similarity thresholds.',
     icon: ClipboardCheck,
     status: 'Available',
     to: '/head/rules',

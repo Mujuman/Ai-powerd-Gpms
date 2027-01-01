@@ -7,6 +7,7 @@ import { EmptyState, LoadingSkeleton, PageHeader, StatusBadge } from '../../comp
 import {
   AdvisorDocumentSubnav,
   AdvisorWorkspaceGuard,
+  JobDurationLabel,
   useAdvisorDocumentWorkspace,
 } from './AdvisorDocumentSubnav'
 
@@ -149,8 +150,7 @@ export default function DocumentComparePage() {
                   <h2 className="section-title">Latest comparison job</h2>
                   {latestJob && (
                     <p className="page-subtitle">
-                      {latestJob.secondaryFileName || 'Baseline'} → {latestJob.fileName} · Updated{' '}
-                      {new Date(latestJob.updatedAt).toLocaleString()}
+                      {latestJob.secondaryFileName || 'Baseline'} → {latestJob.fileName} · <JobDurationLabel job={latestJob} />
                     </p>
                   )}
                 </div>
@@ -169,7 +169,7 @@ export default function DocumentComparePage() {
 
               {latestJob && (latestJob.status === 'Pending' || latestJob.status === 'Processing') && (
                 <div className="table-warning" role="status">
-                  Version comparison job is <strong>{latestJob.status}</strong>. Checking automatically for results…
+                  Version comparison job is <strong>{latestJob.status}</strong> (<JobDurationLabel job={latestJob} />). Checking automatically for results…
                 </div>
               )}
 

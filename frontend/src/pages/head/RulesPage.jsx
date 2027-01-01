@@ -12,9 +12,6 @@ export default function RulesPage() {
   const { departments, departmentId, setDepartmentId, enabled } = useHeadDepartmentSelection()
   const queryClient = useQueryClient()
   const [form, setForm] = useState({
-    minimumGpa: '',
-    maximumGpa: '',
-    minimumYearLevel: '',
     minimumGroupSize: '2',
     maximumGroupSize: '5',
     allowIndividualProjects: false,
@@ -33,9 +30,6 @@ export default function RulesPage() {
     if (!rulesQuery.data) return
     const r = rulesQuery.data
     setForm({
-      minimumGpa: r.eligibility?.minimumGpa ?? '',
-      maximumGpa: r.eligibility?.maximumGpa ?? '',
-      minimumYearLevel: r.eligibility?.minimumYearLevel ?? '',
       minimumGroupSize: r.grouping?.minimumGroupSize ?? '',
       maximumGroupSize: r.grouping?.maximumGroupSize ?? '',
       allowIndividualProjects: Boolean(r.grouping?.allowIndividualProjects),
@@ -47,11 +41,6 @@ export default function RulesPage() {
 
   const saveMutation = useMutation({
     mutationFn: async () => (await api.put(`/students/rules/${departmentId}`, {
-      eligibility: {
-        minimumGpa: form.minimumGpa === '' ? null : Number(form.minimumGpa),
-        maximumGpa: form.maximumGpa === '' ? null : Number(form.maximumGpa),
-        minimumYearLevel: form.minimumYearLevel === '' ? null : Number(form.minimumYearLevel),
-      },
       grouping: {
         minimumGroupSize: form.minimumGroupSize === '' ? null : Number(form.minimumGroupSize),
         maximumGroupSize: form.maximumGroupSize === '' ? null : Number(form.maximumGroupSize),
@@ -72,7 +61,7 @@ export default function RulesPage() {
         <div>
           <h1 className="page-title">Department rules & similarity thresholds</h1>
           <p className="page-subtitle">
-            Configure eligibility rules, project group limits, advisor workload caps, and Low / Potential / High similarity cutoffs.
+            Configure project group limits, advisor workload caps, and Low / Potential / High similarity cutoffs.
           </p>
         </div>
       </div>
@@ -83,25 +72,6 @@ export default function RulesPage() {
 
       {enabled && (
         <form className="academic-card rules-form" onSubmit={(e) => { e.preventDefault(); saveMutation.mutate() }}>
-          <h2 className="section-title">Eligibility policy</h2>
-          <div className="form-grid">
-            <label className="form-field">
-              <span className="form-label">Minimum GPA</span>
-              <input className="form-input" type="number" min={0} max={4} step={0.01}
-                value={form.minimumGpa} onChange={(e) => setForm({ ...form, minimumGpa: e.target.value })} />
-            </label>
-            <label className="form-field">
-              <span className="form-label">Maximum GPA</span>
-              <input className="form-input" type="number" min={0} max={4} step={0.01}
-                value={form.maximumGpa} onChange={(e) => setForm({ ...form, maximumGpa: e.target.value })} />
-            </label>
-            <label className="form-field">
-              <span className="form-label">Minimum year level</span>
-              <input className="form-input" type="number" min={1} max={10}
-                value={form.minimumYearLevel} onChange={(e) => setForm({ ...form, minimumYearLevel: e.target.value })} />
-            </label>
-          </div>
-
           <h2 className="section-title">Grouping & advisor workload limits</h2>
           <div className="form-grid">
             <label className="form-field">

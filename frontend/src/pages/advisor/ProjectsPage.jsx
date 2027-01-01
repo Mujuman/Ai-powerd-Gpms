@@ -1,14 +1,22 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router-dom'
-import { Check, FileCheck2, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronUp, FileCheck2, X } from 'lucide-react'
 import api from '../../lib/api'
 import { StatusBadge } from '../../components/ui/SharedUi'
+
+const PROPOSAL_PREVIEW_LIMIT = 140
+
+function shortText(text, expanded) {
+  if (!text || expanded || text.length <= PROPOSAL_PREVIEW_LIMIT) return text
+  return `${text.slice(0, PROPOSAL_PREVIEW_LIMIT).trimEnd()}…`
+}
 
 export default function AdvisorProjectsPage() {
   const queryClient = useQueryClient()
   const [markInputs, setMarkInputs] = useState({})
   const [declineNotes, setDeclineNotes] = useState({})
+  const [expandedProposals, setExpandedProposals] = useState({})
   const projectsQuery = useQuery({
     queryKey: ['advisor-projects'],
     queryFn: async () => (await api.get('/projects/advisor/projects')).data.data,
@@ -82,7 +90,11 @@ export default function AdvisorProjectsPage() {
             </tr>
           </thead>
           <tbody>
-            {projects.map((project) => (
+            {projects.map((project) => {
+              const isProposalExpanded = Boolean(expandedProposals[project.groupId])
+              const combinedProposalLength = (project.description?.length ?? 0) + (project.reviewNote?.length ?? 0)
+              const canToggleProposal = combinedProposalLength > PROPOSAL_PREVIEW_LIMIT || Boolean(project.reviewNote && project.description)
+              return (
               <tr key={project.groupId}>
                 <td>
                   <div className="advisor-cell-stack">
@@ -130,9 +142,29 @@ export default function AdvisorProjectsPage() {
                 <td>
                   <div className="advisor-cell-stack">
                     <strong>{project.title ?? 'Not submitted'}</strong>
-                    {project.description && <p className="muted-copy">{project.description}</p>}
+                    {project.description && (
+                      <p className="muted-copy">
+                        {shortText(project.description, isProposalExpanded)}
+                      </p>
+                    )}
                     {project.submissionStatus && <StatusBadge status={project.submissionStatus} />}
-                    {project.reviewNote && <p className="muted-copy">{project.reviewNote}</p>}
+                    {project.reviewNote && (isProposalExpanded || !project.description) && (
+                      <p className="muted-copy">{project.reviewNote}</p>
+                    )}
+                    {canToggleProposal && (
+                      <button
+                        type="button"
+                        className="proposal-toggle-btn"
+                        aria-expanded={isProposalExpanded}
+                        onClick={() => setExpandedProposals((prev) => ({
+                          ...prev,
+                          [project.groupId]: !isProposalExpanded,
+                        }))}
+                      >
+                        {isProposalExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
+                        {isProposalExpanded ? 'Show less' : 'Show more'}
+                      </button>
+                    )}
                   </div>
                 </td>
                 <td>
@@ -178,7 +210,8 @@ export default function AdvisorProjectsPage() {
                   </form>
                 </td>
               </tr>
-            ))}
+              )
+            })}
             {projectsQuery.data?.length === 0 && (
               <tr><td className="table-empty" colSpan={5}>No active project groups are assigned to you.</td></tr>
             )}

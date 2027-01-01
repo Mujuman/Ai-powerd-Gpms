@@ -1,4 +1,4 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, FileCheck2, FileText, GitCompare, Sparkles, SpellCheck } from 'lucide-react'
 import { Link, NavLink, useSearchParams } from 'react-router-dom'
@@ -139,6 +139,35 @@ export function AdvisorDocumentSubnav({
       </nav>
     </div>
   )
+}
+
+export function JobDurationLabel({ job }) {
+  const isRunning = job?.status === 'Pending' || job?.status === 'Processing'
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    if (!isRunning) return undefined
+    const timer = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [isRunning, job?.id, job?.updatedAt])
+
+  if (!job?.createdAt) return null
+
+  const createdMs = new Date(job.createdAt).getTime()
+  const updatedMs = new Date(job.updatedAt || job.createdAt).getTime()
+  const completedMs = job.completedAt ? new Date(job.completedAt).getTime() : updatedMs
+
+  // If a job was retried later (updatedAt jumped past an earlier run while running), anchor live timer cleanly
+  const startMs = createdMs
+  const endMs = isRunning ? Math.max(nowMs, startMs) : Math.max(completedMs, updatedMs, startMs)
+  const totalSeconds = Math.max(0, Math.round((endMs - startMs) / 1000))
+  const minutes = Math.floor(totalSeconds / 60)
+  const seconds = totalSeconds % 60
+  const formatted = `${minutes}m ${String(seconds).padStart(2, '0')}s`
+
+  if (isRunning) return <>Elapsed: {formatted}</>
+  if (job.status === 'Failed') return <>Failed after {formatted}</>
+  return <>Completed in {formatted}</>
 }
 
 export function AdvisorWorkspaceGuard({ projectsQuery, projects, children }) {

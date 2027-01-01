@@ -3525,3 +3525,22 @@ textarea.form-input {
 .advisor-mark-submit {
   align-self: flex-end;
 }
+
+.proposal-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.2rem 0.55rem;
+  border: 1px solid #d5deea;
+  border-radius: 999px;
+  background: #f8fafc;
+  color: var(--brand-navy);
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.proposal-toggle-btn:hover {
+  border-color: var(--brand-orange);
+  background: #fff4e6;
+}

@@ -7,6 +7,7 @@ import { EmptyState, LoadingSkeleton, PageHeader, StatusBadge } from '../../comp
 import {
   AdvisorDocumentSubnav,
   AdvisorWorkspaceGuard,
+  JobDurationLabel,
   useAdvisorDocumentWorkspace,
 } from './AdvisorDocumentSubnav'
 
@@ -129,7 +130,7 @@ export default function DocumentGrammarCheckPage() {
                   <h2 className="section-title">Grammar check job</h2>
                   {latestJob && (
                     <p className="page-subtitle">
-                      File: {latestJob.fileName} · Attempt {latestJob.attempts} · Updated {new Date(latestJob.updatedAt).toLocaleString()}
+                      File: {latestJob.fileName} · Attempt {latestJob.attempts} · <JobDurationLabel job={latestJob} />
                     </p>
                   )}
                 </div>
@@ -148,7 +149,7 @@ export default function DocumentGrammarCheckPage() {
 
               {latestJob && (latestJob.status === 'Pending' || latestJob.status === 'Processing') && (
                 <div className="table-warning" role="status">
-                  Grammar check job is <strong>{latestJob.status}</strong>. Results appear automatically once LanguageTool finishes.
+                  Grammar check job is <strong>{latestJob.status}</strong> (<JobDurationLabel job={latestJob} />). Results appear automatically once LanguageTool finishes.
                 </div>
               )}
 

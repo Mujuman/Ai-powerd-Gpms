@@ -49,6 +49,7 @@ export default function ProjectsPage() {
   const departments = Array.isArray(user?.departments) ? user.departments : []
   const [departmentId, setDepartmentId] = useState('')
   const [reviewNotes, setReviewNotes] = useState({})
+  const [expandedProposals, setExpandedProposals] = useState({})
 
   useEffect(() => {
     if (!departmentId && departments.length === 1) setDepartmentId(departments[0].id)
@@ -119,11 +120,40 @@ export default function ProjectsPage() {
               <table className="data-table">
                 <thead><tr><th>Group</th><th>Project title and description</th><th>Submitted</th><th>Decision</th></tr></thead>
                 <tbody>
-                  {(submissionsQuery.data ?? []).map((submission) => (
+                  {(submissionsQuery.data ?? []).map((submission) => {
+                    const isExpanded = Boolean(expandedProposals[submission.id])
+                    const hasLongText = (submission.description?.length ?? 0) > 140 || Boolean(submission.reviewNote && submission.description)
+                    return (
                     <tr key={submission.id}>
                       <td>{submission.groupName}</td>
-                      <td><strong>{submission.title}</strong><p className="muted-copy">{submission.description}</p>
-                        {submission.reviewNote && <p className="muted-copy">Review: {submission.reviewNote}</p>}</td>
+                      <td>
+                        <div className="advisor-cell-stack">
+                          <strong>{submission.title}</strong>
+                          {submission.description && (
+                            <p className="muted-copy">
+                              {isExpanded || submission.description.length <= 140
+                                ? submission.description
+                                : `${submission.description.slice(0, 140).trimEnd()}…`}
+                            </p>
+                          )}
+                          {submission.reviewNote && (isExpanded || !submission.description) && (
+                            <p className="muted-copy">Review: {submission.reviewNote}</p>
+                          )}
+                          {hasLongText && (
+                            <button
+                              type="button"
+                              className="proposal-toggle-btn"
+                              aria-expanded={isExpanded}
+                              onClick={() => setExpandedProposals((prev) => ({
+                                ...prev,
+                                [submission.id]: !isExpanded,
+                              }))}
+                            >
+                              {isExpanded ? 'Show less' : 'Show more'}
+                            </button>
+                          )}
+                        </div>
+                      </td>
                       <td>{formatDate(submission.submittedAt)}</td>
                       <td>
                         {submission.status === 'submitted' ? (
@@ -142,7 +172,8 @@ export default function ProjectsPage() {
                         ) : <span className={submission.status === 'approved' ? 'status-active' : 'status-inactive'}>{submission.status}</span>}
                       </td>
                     </tr>
-                  ))}
+                    )
+                  })}
                   {submissionsQuery.data?.length === 0 && <tr><td className="table-empty" colSpan={4}>No project titles have been submitted yet.</td></tr>}
                 </tbody>
               </table>
