@@ -203,9 +203,10 @@ class LlmAndSummarizerTests(unittest.TestCase):
                 version=2,
             ),
         )
-        with patch("app.embeddings.compute_pair_scores", return_value=("mock-minilm", [{"leftId": "left", "rightId": "right", "score": 0.72}])):
+        mat = np.array([[1.0, 0.0], [0.8, 0.6]], dtype=np.float32)
+        with patch("app.summarizer.encode_texts", return_value=("mock-minilm", mat)):
             diff_result = summarizer.compare_documents_sync(req)
-        self.assertEqual(diff_result["similarityScore"], 0.72)
+        self.assertAlmostEqual(diff_result["similarityScore"], 0.8, places=4)
         self.assertGreater(diff_result["totalAddedCount"], 0)
         self.assertEqual(diff_result["left"]["version"], 1)
         self.assertEqual(diff_result["right"]["version"], 2)
