@@ -382,11 +382,9 @@ async function resolveConfirmedTemplateForDocument(doc, group, requestedTemplate
       throw new HttpError(404, 'Department template not found')
     }
   } else {
-    const category = doc.documentCategory === 'research'
-      ? 'research'
-      : doc.documentCategory === 'final_report'
-        ? 'final_report'
-        : 'proposal'
+    const category = ['research', 'documentation', 'final_report'].includes(doc.documentCategory)
+      ? doc.documentCategory
+      : 'proposal'
     template = await templatesRepository.findActiveTemplateForCategory(pool, group.departmentId, category)
   }
   if (!template) {

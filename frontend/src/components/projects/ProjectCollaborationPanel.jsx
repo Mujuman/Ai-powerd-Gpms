@@ -20,6 +20,7 @@ function formatDate(value) {
 const CATEGORY_LABELS = {
   proposal: 'Proposal',
   research: 'Research document',
+  documentation: 'Documentation',
   progress: 'Progress report',
   implementation: 'Implementation document',
   final_report: 'Final report',
@@ -281,6 +282,7 @@ export function ProjectCollaborationPanel({
                         onChange={(event) => setDocumentCategory(event.target.value)}>
                         <option value="proposal">Proposal</option>
                         <option value="research">Research document</option>
+                        <option value="documentation">Documentation</option>
                         <option value="progress">Progress report</option>
                         <option value="implementation">Implementation document</option>
                         <option value="final_report">Final report</option>

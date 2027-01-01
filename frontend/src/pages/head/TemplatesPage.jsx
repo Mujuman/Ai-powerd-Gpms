@@ -21,6 +21,7 @@ import {
 const CATEGORY_OPTIONS = [
   { value: 'proposal', label: 'Proposal' },
   { value: 'research', label: 'Research paper' },
+  { value: 'documentation', label: 'Documentation' },
   { value: 'final_report', label: 'Final report' },
 ]
 

@@ -105,6 +105,11 @@ test('new schemas enforce template, feedback, advisor response, and locked resul
     title: 'Standard Proposal Template',
   }).success, true)
 
+  assert.equal(uploadTemplateBodySchema.safeParse({
+    documentCategory: 'documentation',
+    title: 'System Documentation Template',
+  }).success, true)
+
   assert.equal(confirmProfileSchema.safeParse({
     confirmedProfile: {
       sourceFormat: 'docx',

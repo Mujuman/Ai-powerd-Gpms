@@ -5,12 +5,14 @@ const uuid = z.string().uuid()
 export const TEMPLATE_DOCUMENT_CATEGORIES = [
   'proposal',
   'research',
+  'documentation',
   'final_report',
 ]
 
 export const DOCUMENT_CATEGORIES = [
   'proposal',
   'research',
+  'documentation',
   'progress',
   'implementation',
   'final_report',
