@@ -48,6 +48,9 @@ export default function ProposalDefensesPage() {
       if (action === 'cancel-defense') {
         return (await api.post(`/projects/defenses/${variables.id}/cancel`, { departmentId })).data.data
       }
+      if (action === 'delete-defense') {
+        return (await api.delete(`/projects/defenses/${variables.id}`, { params: { departmentId } })).data.data
+      }
       if (action === 'assign-chairperson') {
         return (await api.put(`/projects/defenses/${variables.id}/chairperson`, {
           departmentId,
@@ -184,9 +187,9 @@ export default function ProposalDefensesPage() {
                       )}
                     </td>
                     <td><span className={schedule.status === 'scheduled' ? 'status-active' : 'status-inactive'}>{schedule.status}</span></td>
-                    <td>{schedule.status === 'scheduled' && (
-                      <div className="action-row">
-                        {scheduleEdit?.id === schedule.id ? (
+                    <td>
+                      <div className="action-row wrap-actions">
+                        {schedule.status === 'scheduled' && (scheduleEdit?.id === schedule.id ? (
                           <>
                             <button className="btn-primary" disabled={mutation.isPending}
                               onClick={() => mutation.mutate({
@@ -202,16 +205,29 @@ export default function ProposalDefensesPage() {
                               venue: schedule.venue,
                               chairpersonName: schedule.chairpersonName ?? '',
                             })}>Edit</button>
-                            <button className="btn-danger" disabled={mutation.isPending}
+                            <button className="btn-secondary" disabled={mutation.isPending}
                               onClick={() => {
                                 if (window.confirm('Cancel this defense schedule?')) {
                                   mutation.mutate({ action: 'cancel-defense', id: schedule.id })
                                 }
                               }}>Cancel defense</button>
                           </>
+                        ))}
+                        {scheduleEdit?.id !== schedule.id && (
+                          <button
+                            className="btn-danger"
+                            disabled={mutation.isPending}
+                            onClick={() => {
+                              if (window.confirm('Delete this defense schedule permanently?')) {
+                                mutation.mutate({ action: 'delete-defense', id: schedule.id })
+                              }
+                            }}
+                          >
+                            Delete
+                          </button>
                         )}
                       </div>
-                    )}</td>
+                    </td>
                   </tr>
                 ))}
                 {defensesQuery.data?.length === 0 && (

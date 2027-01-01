@@ -160,7 +160,9 @@ export default function StudentDashboard() {
             icon={FileText}
             title="Proposals awaiting review"
             value={pendingProposalCount}
-            detail={project?.title ? `${project.title} · ${submissionStatus}` : submissionStatus}
+            detail={project?.title && !['rejected', 'withdrawn'].includes(submissionStatus)
+              ? `${project.title} · ${submissionStatus}`
+              : submissionStatus}
             to="/student/project/proposal"
             loading={projectsQuery.isLoading}
             error={projectsQuery.isError}

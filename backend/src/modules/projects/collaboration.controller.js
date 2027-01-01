@@ -91,6 +91,15 @@ export const collaborationController = {
       })
     } catch (error) { next(error) }
   },
+  deleteDocument: async (request, response, next) => {
+    try {
+      const documentId = parse(uuid, request.params.documentId)
+      response.json({
+        success: true,
+        data: await service.deleteStudentDocument(documentId, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
   reviewCorrection: async (request, response, next) => {
     try {
       const documentId = parse(uuid, request.params.documentId)

@@ -120,7 +120,9 @@ export default function ProjectsPage() {
               <table className="data-table">
                 <thead><tr><th>Group</th><th>Project title and description</th><th>Submitted</th><th>Decision</th></tr></thead>
                 <tbody>
-                  {(submissionsQuery.data ?? []).map((submission) => {
+                  {(submissionsQuery.data ?? [])
+                    .filter((submission) => submission.status !== 'rejected' && submission.status !== 'withdrawn')
+                    .map((submission) => {
                     const isExpanded = Boolean(expandedProposals[submission.id])
                     const hasLongText = (submission.description?.length ?? 0) > 140 || Boolean(submission.reviewNote && submission.description)
                     return (
@@ -200,7 +202,9 @@ export default function ProjectsPage() {
                   <tr key={group.id}>
                     <td>{group.name}</td>
                     <td>{group.members.map((member) => member.fullName).join(', ') || '—'}</td>
-                    <td>{group.title ? <>{group.title}<br /><span className="muted-copy">{group.submissionStatus}</span></> : 'Title not submitted'}</td>
+                    <td>{group.title && group.submissionStatus !== 'rejected' && group.submissionStatus !== 'withdrawn'
+                      ? <>{group.title}<br /><span className="muted-copy">{group.submissionStatus}</span></>
+                      : <span className="muted-copy">{group.submissionStatus || 'Title not submitted'}</span>}</td>
                     <td>{group.advisorName || 'Unassigned'}</td>
                     <td>{group.nextDefenseAt ? formatDate(group.nextDefenseAt) : 'None scheduled'}</td>
                   </tr>

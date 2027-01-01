@@ -144,21 +144,24 @@ export default function ProjectSubmissionPage() {
             {advisorAssignment?.status === 'unassigned' && (
               <p className="table-error" role="alert">{advisorAssignment.reason}</p>
             )}
-            {project.title && <div>
-              <h3 className="section-title">{project.title}</h3>
-              <p className="muted-copy">{project.description}</p>
-              {project.reviewNote && <p className="project-review-note">
-                <strong>{project.reviewNote.startsWith('Automatically approved:')
-                  ? 'Automatic approval'
-                  : project.reviewNote.startsWith('Automatically rejected:')
-                    ? 'Automatic rejection'
-                  : project.reviewNote.startsWith('Automatic similarity check:')
-                    ? 'Similarity check'
-                    : project.reviewNote === 'Withdrawn by group leader'
-                      ? 'Withdrawn'
-                    : 'Department review'}:</strong> {project.reviewNote}
-              </p>}
-            </div>}
+            {status !== 'rejected' && status !== 'withdrawn' && project.title && (
+              <div>
+                <h3 className="section-title">{project.title}</h3>
+                <p className="muted-copy">{project.description}</p>
+                {project.reviewNote && <p className="project-review-note">
+                  <strong>{project.reviewNote.startsWith('Automatically approved:')
+                    ? 'Automatic approval'
+                    : project.reviewNote.startsWith('Automatic similarity check:')
+                      ? 'Similarity check'
+                      : 'Department review'}:</strong> {project.reviewNote}
+                </p>}
+              </div>
+            )}
+            {(status === 'rejected' || status === 'withdrawn') && project.reviewNote && (
+              <p className="project-review-note">
+                <strong>{status === 'withdrawn' ? 'Withdrawn' : 'Rejection feedback'}:</strong> {project.reviewNote}
+              </p>
+            )}
             {(status === 'approved' || status === 'submitted') && project.isGroupLeader && !isEditing && (
               <div className="action-row">
                 {!project.advisorName && (

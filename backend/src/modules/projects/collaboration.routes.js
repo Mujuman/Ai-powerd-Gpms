@@ -145,6 +145,11 @@ collaborationRoutes.get(
   requireRoles('student', 'academic_advisor', 'examiner', 'department_head'),
   collaborationController.downloadDocument,
 )
+collaborationRoutes.delete(
+  '/documents/:documentId',
+  requireRoles('student'),
+  collaborationController.deleteDocument,
+)
 collaborationRoutes.patch(
   '/documents/:documentId/review',
   requireRoles('examiner'),

@@ -244,6 +244,10 @@ export async function findDocument(connection, documentId) {
   return mapDocumentRow(rows[0])
 }
 
+export async function deleteDocument(connection, documentId) {
+  await connection.execute('DELETE FROM project_documents WHERE id = ?', [documentId])
+}
+
 export async function updateDocumentTemplateReport(connection, documentId, data) {
   await connection.execute(
     `UPDATE project_documents

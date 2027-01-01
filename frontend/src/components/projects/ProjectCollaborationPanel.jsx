@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   Download,
   MessageSquarePlus,
+  Trash2,
 } from 'lucide-react'
 import api from '../../lib/api'
 import { publishToast } from '../../lib/toastBus'
@@ -103,6 +104,15 @@ export function ProjectCollaborationPanel({
         note: reviewNotes[documentId] ?? '',
       })).data.data,
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['project-documents', groupId] }),
+  })
+
+  const deleteDocumentMutation = useMutation({
+    mutationFn: async (documentId) =>
+      (await api.delete(`/projects/documents/${documentId}`)).data.data,
+    onSuccess: () => {
+      publishToast({ type: 'success', message: 'Document deleted.' })
+      void queryClient.invalidateQueries({ queryKey: ['project-documents', groupId] })
+    },
   })
 
   const createFeedbackMutation = useMutation({
@@ -221,6 +231,20 @@ export function ProjectCollaborationPanel({
                     <button type="button" className="btn-secondary" onClick={() => downloadDocument(doc)}>
                       <Download size={14} /> Download
                     </button>
+                    {role === 'student' && doc.reviewStatus !== 'approved' && (
+                      <button
+                        type="button"
+                        className="btn-danger"
+                        disabled={deleteDocumentMutation.isPending}
+                        onClick={() => {
+                          if (window.confirm(`Delete "${doc.fileName}"?`)) {
+                            deleteDocumentMutation.mutate(doc.id)
+                          }
+                        }}
+                      >
+                        <Trash2 size={14} /> Delete
+                      </button>
+                    )}
                   </div>
                 </div>
 

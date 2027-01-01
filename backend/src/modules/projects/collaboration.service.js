@@ -958,3 +958,45 @@ export async function getDocumentForDownload(documentId, actor) {
   }
   return { filePath: storedPath, fileName: document.fileName }
 }
+
+export async function deleteStudentDocument(documentId, actor) {
+  if (actor.role !== 'student') {
+    throw new HttpError(403, 'Only group students may delete uploaded documents')
+  }
+
+  let deletedDoc = null
+  await withTransaction(pool, async (connection) => {
+    const document = await repository.findDocument(connection, documentId)
+    if (!document) throw new HttpError(404, 'Project document not found')
+    await authorizeGroup(document.groupId, actor, connection)
+    if (document.documentType === 'defense_correction' && document.reviewStatus === 'approved') {
+      throw new HttpError(409, 'Approved defense corrections cannot be deleted')
+    }
+    await repository.deleteDocument(connection, documentId)
+    await recordAudit(connection, {
+      userId: actor.id,
+      action: 'project_document.delete',
+      targetType: 'project_document',
+      targetId: documentId,
+      remoteAddress: actor.remoteAddress,
+      metadata: {
+        groupId: document.groupId,
+        fileName: document.fileName,
+        documentType: document.documentType,
+        documentCategory: document.documentCategory,
+        version: document.version,
+      },
+    })
+    deletedDoc = document
+  })
+
+  if (deletedDoc?.storageKey) {
+    try {
+      await unlink(resolveDocumentPath(deletedDoc.storageKey))
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error
+    }
+  }
+
+  return { deleted: true, id: documentId }
+}

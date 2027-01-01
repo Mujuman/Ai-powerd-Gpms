@@ -28,9 +28,11 @@ export async function listStudentGroups(connection, studentUserId) {
             g.leader_user_id AS leaderUserId,
             (SELECT ps.id FROM project_submissions ps
               WHERE ps.group_id = g.id ORDER BY ps.version DESC LIMIT 1) AS submissionId,
-            (SELECT ps.title FROM project_submissions ps
+            (SELECT CASE WHEN ps.status IN ('withdrawn', 'rejected') THEN NULL ELSE ps.title END
+               FROM project_submissions ps
               WHERE ps.group_id = g.id ORDER BY ps.version DESC LIMIT 1) AS title,
-            (SELECT ps.description FROM project_submissions ps
+            (SELECT CASE WHEN ps.status IN ('withdrawn', 'rejected') THEN NULL ELSE ps.description END
+               FROM project_submissions ps
               WHERE ps.group_id = g.id ORDER BY ps.version DESC LIMIT 1) AS description,
             (SELECT ps.status FROM project_submissions ps
               WHERE ps.group_id = g.id ORDER BY ps.version DESC LIMIT 1) AS submissionStatus,
@@ -72,7 +74,9 @@ export async function listAdvisorProjects(connection, advisorUserId) {
     `SELECT g.id AS groupId, g.name AS groupName, g.department_id AS departmentId,
             d.name AS departmentName, g.leader_user_id AS leaderUserId,
             aa.response_status AS assignmentStatus, aa.response_note AS assignmentResponseNote,
-            ps.title, ps.description, ps.status AS submissionStatus,
+            CASE WHEN ps.status IN ('withdrawn', 'rejected') THEN NULL ELSE ps.title END AS title,
+            CASE WHEN ps.status IN ('withdrawn', 'rejected') THEN NULL ELSE ps.description END AS description,
+            ps.status AS submissionStatus,
             ps.review_note AS reviewNote
        FROM project_advisor_assignments aa
        JOIN student_groups g ON g.id = aa.group_id
@@ -271,11 +275,16 @@ export async function deleteUnassignedSubmission(connection, submissionId) {
 
 export async function listSubmissions(connection, departmentId, status) {
   const params = [departmentId]
-  const statusFilter = status ? 'AND ps.status = ?' : ''
+  const statusFilter = status
+    ? 'AND ps.status = ?'
+    : "AND ps.status NOT IN ('rejected', 'withdrawn')"
   if (status) params.push(status)
   const [rows] = await connection.execute(
     `SELECT ps.id, ps.group_id AS groupId, g.name AS groupName,
-            ps.version, ps.title, ps.description, ps.status,
+            ps.version,
+            CASE WHEN ps.status IN ('withdrawn', 'rejected') THEN NULL ELSE ps.title END AS title,
+            CASE WHEN ps.status IN ('withdrawn', 'rejected') THEN NULL ELSE ps.description END AS description,
+            ps.status,
             ps.submitted_at AS submittedAt, ps.reviewed_at AS reviewedAt,
             ps.review_note AS reviewNote, submitter.full_name AS submittedByName,
             reviewer.full_name AS reviewedByName
@@ -296,9 +305,11 @@ export async function listDepartmentGroups(connection, departmentId) {
             g.is_active AS isActive,
             (SELECT ps.id FROM project_submissions ps
               WHERE ps.group_id = g.id ORDER BY ps.version DESC LIMIT 1) AS submissionId,
-            (SELECT ps.title FROM project_submissions ps
+            (SELECT CASE WHEN ps.status IN ('withdrawn', 'rejected') THEN NULL ELSE ps.title END
+               FROM project_submissions ps
               WHERE ps.group_id = g.id ORDER BY ps.version DESC LIMIT 1) AS title,
-            (SELECT ps.description FROM project_submissions ps
+            (SELECT CASE WHEN ps.status IN ('withdrawn', 'rejected') THEN NULL ELSE ps.description END
+               FROM project_submissions ps
               WHERE ps.group_id = g.id ORDER BY ps.version DESC LIMIT 1) AS description,
             (SELECT ps.status FROM project_submissions ps
               WHERE ps.group_id = g.id ORDER BY ps.version DESC LIMIT 1) AS submissionStatus,
@@ -601,7 +612,8 @@ export async function findDefenseSchedule(connection, scheduleId, departmentId, 
 export async function listDefenseSchedules(connection, departmentId) {
   const [rows] = await connection.execute(
     `SELECT ds.id, ds.group_id AS groupId, g.name AS groupName,
-            ps.title, ds.defense_type AS defenseType, ds.scheduled_at AS scheduledAt,
+            CASE WHEN ps.status IN ('withdrawn', 'rejected') THEN NULL ELSE ps.title END AS title,
+            ds.defense_type AS defenseType, ds.scheduled_at AS scheduledAt,
             ds.venue, ds.chairperson_name AS chairpersonName, ds.notes, ds.status
        FROM defense_schedules ds
        JOIN student_groups g ON g.id = ds.group_id
@@ -668,6 +680,19 @@ export async function updateDefenseSchedule(connection, scheduleId, changes) {
 
 export async function setDefenseStatus(connection, scheduleId, status) {
   await connection.execute('UPDATE defense_schedules SET status = ? WHERE id = ?', [status, scheduleId])
+}
+
+export async function countScheduleAssessments(connection, scheduleId) {
+  const [rows] = await connection.execute(
+    'SELECT COUNT(*) AS total FROM defense_assessments WHERE schedule_id = ?',
+    [scheduleId],
+  )
+  return Number(rows[0]?.total ?? 0)
+}
+
+export async function deleteDefenseSchedule(connection, scheduleId) {
+  await connection.execute('DELETE FROM defense_schedule_examiners WHERE schedule_id = ?', [scheduleId])
+  await connection.execute('DELETE FROM defense_schedules WHERE id = ?', [scheduleId])
 }
 
 export async function isGroupAdvisor(connection, groupId, userId) {
@@ -776,7 +801,9 @@ export async function findScheduleExaminer(connection, scheduleId, examinerUserI
 export async function listExaminerDefenses(connection, examinerUserId) {
   const [rows] = await connection.execute(
     `SELECT ds.id AS scheduleId, ds.group_id AS groupId, g.name AS groupName,
-            d.name AS departmentName, ps.title, ds.defense_type AS defenseType,
+            d.name AS departmentName,
+            CASE WHEN ps.status IN ('withdrawn', 'rejected') THEN NULL ELSE ps.title END AS title,
+            ds.defense_type AS defenseType,
             ds.scheduled_at AS scheduledAt, ds.venue, ds.chairperson_name AS chairpersonName,
             ds.notes, ds.status,
             de.assignment_method AS assignmentMethod,

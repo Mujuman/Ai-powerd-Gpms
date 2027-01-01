@@ -17,7 +17,14 @@ import {
   retryAiJob,
   listGroupAiJobs,
   compareGroupDocuments,
+  deleteStudentDocument,
 } from '../src/modules/projects/collaboration.service.js'
+import {
+  listSubmissions,
+  listStudentGroups,
+  listDepartmentGroups,
+  deleteDefenseSchedule,
+} from '../src/modules/projects/projects.repository.js'
 import { pool } from '../src/database/pool.js'
 import { up as auditTriggerMigration } from '../src/database/migrations/023_append_only_audit_logs.js'
 
@@ -230,4 +237,45 @@ test('audit_logs append-only migration defines UPDATE and DELETE blocking trigge
       `Forbidden DELETE FROM audit_logs statement found in ${file}`,
     )
   }
+})
+
+test('student document deletion enforces student role, defense schedule delete removes examiners+schedule, and withdrawn/rejected titles are suppressed', async () => {
+  for (const deniedRole of ['academic_advisor', 'examiner', 'department_head', 'system_administrator']) {
+    await assert.rejects(
+      () => deleteStudentDocument('doc-1', { id: 'u1', role: deniedRole }),
+      (err) => err.status === 403,
+    )
+  }
+
+  const deletedQueries = []
+  const fakeConnection = {
+    async execute(sql) {
+      deletedQueries.push(sql)
+      return [[]]
+    },
+  }
+  await deleteDefenseSchedule(fakeConnection, 'sched-1')
+  assert.equal(deletedQueries.length, 2)
+  assert.match(deletedQueries[0], /DELETE FROM defense_schedule_examiners/)
+  assert.match(deletedQueries[1], /DELETE FROM defense_schedules/)
+
+  const repoQueries = []
+  const spyConn = {
+    async execute(sql) {
+      repoQueries.push(sql)
+      return [[]]
+    },
+  }
+  await listSubmissions(spyConn, 'dept-1')
+  assert.match(repoQueries[0], /ps\.status NOT IN \('rejected', 'withdrawn'\)/)
+  assert.match(repoQueries[0], /CASE WHEN ps\.status IN \('withdrawn', 'rejected'\) THEN NULL ELSE ps\.title END/)
+  assert.match(repoQueries[0], /CASE WHEN ps\.status IN \('withdrawn', 'rejected'\) THEN NULL ELSE ps\.description END/)
+
+  await listStudentGroups(spyConn, 'stu-1')
+  assert.match(repoQueries[1], /CASE WHEN ps\.status IN \('withdrawn', 'rejected'\) THEN NULL ELSE ps\.title END/)
+  assert.match(repoQueries[1], /CASE WHEN ps\.status IN \('withdrawn', 'rejected'\) THEN NULL ELSE ps\.description END/)
+
+  await listDepartmentGroups(spyConn, 'dept-1')
+  assert.match(repoQueries[2], /CASE WHEN ps\.status IN \('withdrawn', 'rejected'\) THEN NULL ELSE ps\.title END/)
+  assert.match(repoQueries[2], /CASE WHEN ps\.status IN \('withdrawn', 'rejected'\) THEN NULL ELSE ps\.description END/)
 })

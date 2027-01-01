@@ -44,6 +44,7 @@ projectsRoutes.get('/defenses', departmentHead, projectsController.listDefenseSc
 projectsRoutes.post('/defenses', departmentHead, projectsController.createDefense)
 projectsRoutes.patch('/defenses/:scheduleId', departmentHead, projectsController.updateDefense)
 projectsRoutes.post('/defenses/:scheduleId/cancel', departmentHead, projectsController.cancelDefense)
+projectsRoutes.delete('/defenses/:scheduleId', departmentHead, projectsController.deleteDefense)
 projectsRoutes.put('/defenses/:scheduleId/examiners', departmentHead, projectsController.assignExaminers)
 projectsRoutes.put('/defenses/:scheduleId/chairperson', departmentHead, projectsController.assignDefenseChairperson)
 projectsRoutes.post('/defenses/:scheduleId/examiners/recommend-ai', departmentHead, projectsController.recommendExaminersWithAi)

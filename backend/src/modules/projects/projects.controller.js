@@ -298,6 +298,13 @@ export const projectsController = {
       response.json({ success: true, data: await service.cancelDefense(scheduleId, filters, actor(request)) })
     } catch (error) { next(error) }
   },
+  deleteDefense: async (request, response, next) => {
+    try {
+      const scheduleId = parse(uuid, request.params.scheduleId)
+      const filters = parse(departmentQuerySchema, request.query)
+      response.json({ success: true, data: await service.deleteDefense(scheduleId, filters, actor(request)) })
+    } catch (error) { next(error) }
+  },
   assignExaminers: async (request, response, next) => {
     try {
       const scheduleId = parse(uuid, request.params.scheduleId)

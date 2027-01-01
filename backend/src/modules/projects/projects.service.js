@@ -1511,6 +1511,35 @@ export async function cancelDefense(scheduleId, filters, actor) {
   return { id: scheduleId, status: 'cancelled' }
 }
 
+export async function deleteDefense(scheduleId, filters, actor) {
+  const departmentId = assertDepartmentAccess(actor, filters.departmentId)
+  await withTransaction(pool, async (connection) => {
+    const schedule = await repository.findDefenseSchedule(connection, scheduleId, departmentId, true)
+    if (!schedule) throw new HttpError(404, 'Defense schedule not found')
+    const assessmentCount = await repository.countScheduleAssessments(connection, scheduleId)
+    if (assessmentCount > 0) {
+      throw new HttpError(
+        409,
+        'Defense schedules with submitted examiner assessments cannot be deleted; cancel the schedule instead',
+      )
+    }
+    await repository.deleteDefenseSchedule(connection, scheduleId)
+    await recordAudit(connection, {
+      userId: actor.id,
+      action: 'defense_schedules.delete',
+      targetType: 'defense_schedule',
+      targetId: scheduleId,
+      remoteAddress: actor.remoteAddress,
+      metadata: {
+        departmentId,
+        groupId: schedule.groupId,
+        defenseType: schedule.defenseType,
+      },
+    })
+  })
+  return { deleted: true, id: scheduleId }
+}
+
 export async function assignExaminersManually(scheduleId, examinerUserIds, filters, actor, method = 'manual') {
   const departmentId = assertDepartmentAccess(actor, filters.departmentId)
   await withTransaction(pool, async (connection) => {
