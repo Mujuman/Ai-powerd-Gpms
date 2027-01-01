@@ -40,6 +40,12 @@ export const templatesController = {
       response.json({ success: true, data: await service.listTemplates(query, actor(request)) })
     } catch (error) { next(error) }
   },
+  listActive: async (request, response, next) => {
+    try {
+      const query = parse(templateQuerySchema, request.query)
+      response.json({ success: true, data: await service.listActiveTemplateFiles(query, actor(request)) })
+    } catch (error) { next(error) }
+  },
   upload: async (request, response, next) => {
     try {
       const body = parse(uploadTemplateBodySchema, request.body)

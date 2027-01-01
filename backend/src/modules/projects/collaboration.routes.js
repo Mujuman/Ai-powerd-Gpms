@@ -73,11 +73,16 @@ const handleTemplateUpload = makeUploadMiddleware(uploadTemplate, 'Template file
 
 export const collaborationRoutes = Router()
 
-// Templates (Department Head only, uploaded files)
+// Templates (management is Department Head only; active file download allowed for students & advisors)
 collaborationRoutes.get(
   '/templates',
   requireRoles('department_head'),
   templatesController.list,
+)
+collaborationRoutes.get(
+  '/templates/active',
+  requireRoles('student', 'academic_advisor', 'department_head'),
+  templatesController.listActive,
 )
 collaborationRoutes.post(
   '/templates/upload',
@@ -97,7 +102,7 @@ collaborationRoutes.post(
 )
 collaborationRoutes.get(
   '/templates/:templateId/download',
-  requireRoles('department_head'),
+  requireRoles('department_head', 'student', 'academic_advisor'),
   templatesController.download,
 )
 collaborationRoutes.delete(

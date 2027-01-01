@@ -58,6 +58,27 @@ export async function listTemplates(connection, departmentId, category = null) {
   return rows.map(mapTemplateRow)
 }
 
+export async function listActiveTemplateFiles(connection, departmentId) {
+  const [rows] = await connection.execute(
+    `SELECT t.id, t.department_id AS departmentId, t.document_category AS documentCategory,
+            t.version, t.title, t.description,
+            t.original_filename AS originalFilename, t.mime_type AS mimeType,
+            t.size_bytes AS sizeBytes, t.updated_at AS updatedAt
+       FROM document_templates t
+      WHERE t.department_id = ?
+        AND t.is_active = TRUE
+        AND t.status = 'active'
+        AND t.storage_key IS NOT NULL
+      ORDER BY t.document_category ASC, t.updated_at DESC`,
+    [departmentId],
+  )
+  return rows.map((row) => ({
+    ...row,
+    version: Number(row.version ?? 1),
+    sizeBytes: row.sizeBytes != null ? Number(row.sizeBytes) : null,
+  }))
+}
+
 export async function findTemplateById(connection, templateId) {
   const [rows] = await connection.execute(
     `SELECT ${TEMPLATE_SELECT}

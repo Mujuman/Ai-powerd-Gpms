@@ -383,13 +383,66 @@ export async function activateTemplate(templateId, actor) {
   return repository.findTemplateById(pool, templateId)
 }
 
+export async function listActiveTemplateFiles(query, actor) {
+  let departmentId = null
+  if (actor.role === 'student') {
+    const [rows] = await pool.execute(
+      'SELECT department_id AS departmentId FROM student_profiles WHERE user_id = ? LIMIT 1',
+      [actor.id],
+    )
+    departmentId = rows[0]?.departmentId ?? null
+    if (!departmentId) return []
+    if (query.departmentId && query.departmentId !== departmentId) {
+      throw new HttpError(403, 'You may only view active templates for your own department')
+    }
+  } else if (actor.role === 'department_head' || actor.role === 'academic_advisor') {
+    const depts = Array.isArray(actor.departments) ? actor.departments : []
+    if (query.departmentId) {
+      if (!depts.some((d) => d.id === query.departmentId)) {
+        throw new HttpError(403, 'You may only view templates for your assigned departments')
+      }
+      departmentId = query.departmentId
+    } else if (depts.length > 0) {
+      departmentId = depts[0].id
+    } else {
+      return []
+    }
+  } else {
+    throw new HttpError(403, 'Access denied')
+  }
+
+  return repository.listActiveTemplateFiles(pool, departmentId)
+}
+
 export async function downloadTemplateFile(templateId, actor) {
-  if (actor.role !== 'department_head') {
-    throw new HttpError(403, 'Only a Department Head may download department template files')
+  if (!['department_head', 'student', 'academic_advisor'].includes(actor.role)) {
+    throw new HttpError(403, 'Access denied')
   }
   const existing = await repository.findTemplateById(pool, templateId)
   if (!existing) throw new HttpError(404, 'Document template not found')
-  await resolveDepartmentHeadScope(actor, existing.departmentId)
+
+  if (actor.role === 'department_head') {
+    await resolveDepartmentHeadScope(actor, existing.departmentId)
+  } else {
+    if (!existing.isActive || existing.status !== 'active') {
+      throw new HttpError(403, 'Only active department template files may be downloaded')
+    }
+    if (actor.role === 'student') {
+      const [rows] = await pool.execute(
+        'SELECT department_id AS departmentId FROM student_profiles WHERE user_id = ? LIMIT 1',
+        [actor.id],
+      )
+      if (!rows[0]?.departmentId || rows[0].departmentId !== existing.departmentId) {
+        throw new HttpError(403, 'You may only download active templates for your own department')
+      }
+    } else {
+      const depts = Array.isArray(actor.departments) ? actor.departments : []
+      if (!depts.some((d) => d.id === existing.departmentId)) {
+        throw new HttpError(403, 'You may only download active templates for your assigned departments')
+      }
+    }
+  }
+
   if (!existing.storageKey || !UUID_REGEX.test(existing.storageKey)) {
     throw new HttpError(404, 'No uploaded template file is attached to this record')
   }
