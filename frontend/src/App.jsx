@@ -1,13 +1,14 @@
 import { RouterProvider } from 'react-router-dom'
 import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ToastViewport } from './components/ui/ToastViewport'
-import { publishToast } from './lib/toastBus'
+import { publishToast, wasSuccessToastRecentlyPublished } from './lib/toastBus'
 import { router } from './router'
 
 const queryClient = new QueryClient({
   mutationCache: new MutationCache({
     onSuccess: (_data, _variables, _context, mutation) => {
       if (mutation.meta?.toast === false) return
+      if (!mutation.meta?.successToastMessage && wasSuccessToastRecentlyPublished()) return
       publishToast({
         type: 'success',
         message: mutation.meta?.successToastMessage ?? 'Operation successful.',

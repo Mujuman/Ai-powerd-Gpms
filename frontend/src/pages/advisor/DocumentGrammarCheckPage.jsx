@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronLeft, ChevronRight, ChevronUp, RefreshCw, SpellCheck } from 'lucide-react'
 import api from '../../lib/api'
-import { publishToast } from '../../lib/toastBus'
 import { EmptyState, LoadingSkeleton, PageHeader, StatusBadge } from '../../components/ui/SharedUi'
 import {
   AdvisorDocumentSubnav,
@@ -36,21 +35,21 @@ export default function DocumentGrammarCheckPage() {
   const latestJob = jobs.find((j) => j.documentId === activeDocId) ?? jobs[0] ?? null
 
   const runMutation = useMutation({
+    meta: { successToastMessage: 'Grammar check job queued.' },
     mutationFn: async () =>
       (await api.post(`/projects/documents/${activeDocId}/grammar-check`, { language: 'en-US' })).data.data,
     onSuccess: () => {
       setPage(1)
-      publishToast({ type: 'success', message: 'Grammar check job queued.' })
       void queryClient.invalidateQueries({ queryKey: ['project-ai-jobs', ws.groupId, 'grammar_check'] })
     },
   })
 
   const retryMutation = useMutation({
+    meta: { successToastMessage: 'Grammar check re-queued.' },
     mutationFn: async (jobId) =>
       (await api.post(`/projects/ai-jobs/${jobId}/retry`)).data.data,
     onSuccess: () => {
       setPage(1)
-      publishToast({ type: 'success', message: 'Grammar check re-queued.' })
       void queryClient.invalidateQueries({ queryKey: ['project-ai-jobs', ws.groupId, 'grammar_check'] })
     },
   })

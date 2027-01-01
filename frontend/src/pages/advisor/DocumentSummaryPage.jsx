@@ -1,7 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { RefreshCw, Sparkles } from 'lucide-react'
 import api from '../../lib/api'
-import { publishToast } from '../../lib/toastBus'
 import { EmptyState, LoadingSkeleton, PageHeader, StatusBadge } from '../../components/ui/SharedUi'
 import {
   AdvisorDocumentSubnav,
@@ -31,19 +30,19 @@ export default function DocumentSummaryPage() {
   const latestJob = jobs.find((j) => j.documentId === activeDocId) ?? jobs[0] ?? null
 
   const runMutation = useMutation({
+    meta: { successToastMessage: 'AI summarization job queued.' },
     mutationFn: async () =>
       (await api.post(`/projects/documents/${activeDocId}/summarize`)).data.data,
     onSuccess: () => {
-      publishToast({ type: 'success', message: 'AI summarization job queued.' })
       void queryClient.invalidateQueries({ queryKey: ['project-ai-jobs', ws.groupId, 'summarize'] })
     },
   })
 
   const retryMutation = useMutation({
+    meta: { successToastMessage: 'Summarization job re-queued.' },
     mutationFn: async (jobId) =>
       (await api.post(`/projects/ai-jobs/${jobId}/retry`)).data.data,
     onSuccess: () => {
-      publishToast({ type: 'success', message: 'Summarization job re-queued.' })
       void queryClient.invalidateQueries({ queryKey: ['project-ai-jobs', ws.groupId, 'summarize'] })
     },
   })

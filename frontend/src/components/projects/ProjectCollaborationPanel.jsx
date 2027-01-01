@@ -80,6 +80,7 @@ export function ProjectCollaborationPanel({
   })
 
   const uploadMutation = useMutation({
+    meta: { successToastMessage: 'Document uploaded successfully.' },
     mutationFn: async () => {
       const effectiveCategory = documentType === 'defense_correction'
         ? 'defense_correction'
@@ -92,7 +93,6 @@ export function ProjectCollaborationPanel({
     },
     onSuccess: () => {
       setFile(null)
-      publishToast({ type: 'success', message: 'Document uploaded successfully.' })
       void queryClient.invalidateQueries({ queryKey: ['project-documents', groupId] })
     },
   })
@@ -107,10 +107,10 @@ export function ProjectCollaborationPanel({
   })
 
   const deleteDocumentMutation = useMutation({
+    meta: { successToastMessage: 'Document deleted.' },
     mutationFn: async (documentId) =>
       (await api.delete(`/projects/documents/${documentId}`)).data.data,
     onSuccess: () => {
-      publishToast({ type: 'success', message: 'Document deleted.' })
       void queryClient.invalidateQueries({ queryKey: ['project-documents', groupId] })
     },
   })

@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { GitCompare, RefreshCw } from 'lucide-react'
 import api from '../../lib/api'
-import { publishToast } from '../../lib/toastBus'
 import { EmptyState, LoadingSkeleton, PageHeader, StatusBadge } from '../../components/ui/SharedUi'
 import {
   AdvisorDocumentSubnav,
@@ -33,22 +32,22 @@ export default function DocumentComparePage() {
   const latestJob = jobs[0] ?? null
 
   const runMutation = useMutation({
+    meta: { successToastMessage: 'Version comparison job queued.' },
     mutationFn: async () =>
       (await api.post(`/projects/groups/${ws.groupId}/documents/compare`, {
         leftId,
         rightId,
       })).data.data,
     onSuccess: () => {
-      publishToast({ type: 'success', message: 'Version comparison job queued.' })
       void queryClient.invalidateQueries({ queryKey: ['project-ai-jobs', ws.groupId, 'version_compare'] })
     },
   })
 
   const retryMutation = useMutation({
+    meta: { successToastMessage: 'Version comparison re-queued.' },
     mutationFn: async (jobId) =>
       (await api.post(`/projects/ai-jobs/${jobId}/retry`)).data.data,
     onSuccess: () => {
-      publishToast({ type: 'success', message: 'Version comparison re-queued.' })
       void queryClient.invalidateQueries({ queryKey: ['project-ai-jobs', ws.groupId, 'version_compare'] })
     },
   })

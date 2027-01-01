@@ -2,7 +2,6 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ChevronDown, ChevronUp, FileCheck2, RefreshCw } from 'lucide-react'
 import api from '../../lib/api'
-import { publishToast } from '../../lib/toastBus'
 import { EmptyState, LoadingSkeleton, PageHeader, StatusBadge } from '../../components/ui/SharedUi'
 import {
   AdvisorDocumentSubnav,
@@ -34,19 +33,19 @@ export default function DocumentTemplateCheckPage() {
   const latestJob = jobs.find((j) => j.documentId === activeDocId) ?? jobs[0] ?? null
 
   const runMutation = useMutation({
+    meta: { successToastMessage: 'Template compliance check queued.' },
     mutationFn: async () =>
       (await api.post(`/projects/documents/${activeDocId}/template-check`, {})).data.data,
     onSuccess: () => {
-      publishToast({ type: 'success', message: 'Template compliance check queued.' })
       void queryClient.invalidateQueries({ queryKey: ['project-ai-jobs', ws.groupId, 'template_check'] })
     },
   })
 
   const retryMutation = useMutation({
+    meta: { successToastMessage: 'Template check re-queued.' },
     mutationFn: async (jobId) =>
       (await api.post(`/projects/ai-jobs/${jobId}/retry`)).data.data,
     onSuccess: () => {
-      publishToast({ type: 'success', message: 'Template check re-queued.' })
       void queryClient.invalidateQueries({ queryKey: ['project-ai-jobs', ws.groupId, 'template_check'] })
     },
   })
