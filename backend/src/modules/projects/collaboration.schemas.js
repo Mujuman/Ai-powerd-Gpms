@@ -39,8 +39,13 @@ export const compareDocumentsQuerySchema = z.object({
   message: 'Select two different document versions to compare',
 })
 
+export const aiJobsQuerySchema = z.object({
+  jobType: z.enum(['template_check', 'grammar_check', 'summarize', 'version_compare']).optional(),
+}).strict()
+
 export const templateCheckBodySchema = z.object({
   templateId: uuid.optional(),
+  headingThreshold: z.number().min(0.2).max(0.95).optional(),
 }).strict()
 
 export const grammarCheckBodySchema = z.object({

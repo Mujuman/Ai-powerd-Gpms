@@ -118,21 +118,93 @@ class LlmAndSummarizerTests(unittest.TestCase):
         self.assertEqual(status_resp["status"], "Completed")
         self.assertEqual(status_resp["result"]["summary"], "Done abstract")
 
-    def test_grammar_check_heuristic_fallback(self):
-        from app.grammar import GrammarCheckRequest, check_grammar
+    def test_grammar_check_missing_java_raises_clear_error(self):
+        from fastapi import HTTPException
+        from app.grammar import GrammarCheckRequest, JavaRuntimeMissingError, check_grammar
 
-        req = GrammarCheckRequest(text="This is is a sample  text with repeated word.")
+        req = GrammarCheckRequest(text="This is a sample English sentence.")
         original_import = __builtins__["__import__"] if isinstance(__builtins__, dict) else __builtins__.__import__
 
         def block_lt(name, *args, **kwargs):
             if name == "language_tool_python":
-                raise ImportError("no javahome")
+                raise RuntimeError("No Java runtime found")
             return original_import(name, *args, **kwargs)
 
         with patch("builtins.__import__", side_effect=block_lt):
+            with self.assertRaises(JavaRuntimeMissingError):
+                check_grammar(req)
+
+        with patch("app.main.check_grammar", side_effect=JavaRuntimeMissingError("Java required")):
+            from app.main import grammar_check
+            with self.assertRaises(HTTPException) as ctx:
+                grammar_check(req, "expected")
+            self.assertEqual(ctx.exception.status_code, 503)
+
+    def test_grammar_check_with_mocked_languagetool(self):
+        from app.grammar import GrammarCheckRequest, check_grammar
+
+        class FakeMatch:
+            ruleId = "MORFOLOGIK_RULE_EN_US"
+            category = "TYPOS"
+            message = "Possible spelling mistake found."
+            replacements = ["sample", "simple"]
+            context = "This is a sampl sentence."
+            offset = 10
+            errorLength = 5
+
+        class FakeTool:
+            def __init__(self, lang):
+                self.lang = lang
+
+            def check(self, text):
+                return [FakeMatch()]
+
+            def close(self):
+                pass
+
+        req = GrammarCheckRequest(text="This is a sampl sentence.", language="en-US")
+        with patch("app.grammar._build_languagetool", return_value=FakeTool("en-US")):
             res = check_grammar(req)
-        self.assertEqual(res["engine"], "heuristic-grammar-baseline")
-        self.assertGreaterEqual(res["issueCount"], 2)
+
+        self.assertEqual(res["engine"], "language_tool_python")
+        self.assertTrue(res["advisoryOnly"])
+        self.assertEqual(res["issueCount"], 1)
+        self.assertEqual(res["issues"][0]["ruleId"], "MORFOLOGIK_RULE_EN_US")
+        self.assertEqual(res["issues"][0]["suggestions"], ["sample", "simple"])
+
+    def test_compare_documents_sync_docx(self):
+        from docx import Document
+        buf1 = io.BytesIO()
+        d1 = Document()
+        d1.add_heading("1. Introduction", level=1)
+        d1.add_paragraph("Original problem statement line one.")
+        d1.save(buf1)
+
+        buf2 = io.BytesIO()
+        d2 = Document()
+        d2.add_heading("1. Introduction", level=1)
+        d2.add_paragraph("Updated problem statement line one with revisions.")
+        d2.add_heading("2. Objectives", level=1)
+        d2.add_paragraph("New objective paragraph.")
+        d2.save(buf2)
+
+        req = summarizer.VersionCompareRequest(
+            left=summarizer.VersionCompareDocument(
+                filename="v1.docx",
+                contentBase64=base64.b64encode(buf1.getvalue()).decode("ascii"),
+                version=1,
+            ),
+            right=summarizer.VersionCompareDocument(
+                filename="v2.docx",
+                contentBase64=base64.b64encode(buf2.getvalue()).decode("ascii"),
+                version=2,
+            ),
+        )
+        diff_result = summarizer.compare_documents_sync(req)
+        self.assertIn("similarityPercent", diff_result)
+        self.assertGreater(diff_result["addedCount"], 0)
+        self.assertEqual(diff_result["left"]["version"], 1)
+        self.assertEqual(diff_result["right"]["version"], 2)
 
 
 if __name__ == "__main__":

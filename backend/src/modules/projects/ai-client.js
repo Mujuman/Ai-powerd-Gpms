@@ -246,3 +246,81 @@ export async function requestGrammarCheck({ filename, contentBase64, text, langu
     unavailableMessage: 'AI grammar-check service is unavailable',
   })
 }
+
+export async function extractTemplateProfile({ filename, contentBase64, documentCategory }) {
+  return callAiService('/api/v1/templates/extract-profile', {
+    body: {
+      filename,
+      contentBase64,
+      documentCategory,
+    },
+    timeoutMs: 90000,
+    timeoutMessage: 'Template profile extraction timed out',
+    unavailableMessage: 'AI template extraction service is unavailable',
+  })
+}
+
+export async function startTemplateCheckJob({
+  filename,
+  contentBase64,
+  confirmedProfile,
+  headingThreshold,
+  includeAiExplanations = true,
+}) {
+  return callAiService('/api/v1/jobs/template-check', {
+    body: {
+      filename,
+      contentBase64,
+      confirmedProfile,
+      ...(headingThreshold !== undefined ? { headingThreshold } : {}),
+      includeAiExplanations,
+    },
+    timeoutMs: 30000,
+    timeoutMessage: 'Could not enqueue template check in time',
+    unavailableMessage: 'AI template-check service is unavailable',
+  })
+}
+
+export async function startGrammarCheckJob({ filename, contentBase64, language = 'en-US' }) {
+  return callAiService('/api/v1/jobs/grammar-check', {
+    body: {
+      filename,
+      contentBase64,
+      language,
+    },
+    timeoutMs: 30000,
+    timeoutMessage: 'Could not enqueue grammar check in time',
+    unavailableMessage: 'AI grammar-check service is unavailable',
+  })
+}
+
+export async function startSummarizeJob({ filename, contentBase64, documentTitle }) {
+  return callAiService('/api/v1/jobs/summarize', {
+    body: {
+      filename,
+      contentBase64,
+      ...(documentTitle ? { documentTitle } : {}),
+    },
+    timeoutMs: 30000,
+    timeoutMessage: 'Could not enqueue document summarization in time',
+    unavailableMessage: 'AI summarization service is unavailable; ensure the AI service and Ollama are running',
+  })
+}
+
+export async function startVersionCompareJob({ left, right }) {
+  return callAiService('/api/v1/jobs/version-compare', {
+    body: { left, right },
+    timeoutMs: 30000,
+    timeoutMessage: 'Could not enqueue version comparison in time',
+    unavailableMessage: 'AI version-comparison service is unavailable',
+  })
+}
+
+export async function getAiJobStatus(taskId) {
+  return callAiService(`/api/v1/jobs/${encodeURIComponent(taskId)}`, {
+    method: 'GET',
+    timeoutMs: 15000,
+    timeoutMessage: 'Checking AI job status timed out',
+    unavailableMessage: 'AI job service is unavailable',
+  })
+}

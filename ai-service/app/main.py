@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 import logging
 
-from fastapi import Depends, FastAPI
+from fastapi import Depends, FastAPI, HTTPException
 from pydantic import BaseModel, Field, model_validator
 
 from app.auth import verify_service_token
@@ -11,12 +11,20 @@ from app.embeddings import (
     search_similar_items,
     warmup_embedding_model,
 )
-from app.grammar import GrammarCheckRequest, check_grammar
+from app.grammar import GrammarCheckRequest, check_grammar_http
 from app.llm import is_ollama_reachable
 from app.summarizer import (
     SummarizeRequest,
+    VersionCompareRequest,
+    dispatch_background_job,
     dispatch_summarization_job,
     get_summarization_job_status,
+)
+from app.templates_ai import (
+    ExtractProfileRequest,
+    TemplateCheckRequest,
+    _load_bytes,
+    extract_template_profile,
 )
 from app.titles import TitleRecommendationRequest, recommend_project_titles
 
@@ -85,7 +93,7 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-app = FastAPI(title="AI-GPMS Internal AI Service", version="0.2.0", lifespan=lifespan)
+app = FastAPI(title="AI-GPMS Internal AI Service", version="0.3.0", lifespan=lifespan)
 
 
 @app.get("/health")
@@ -144,6 +152,63 @@ def title_recommendations(
     return recommend_project_titles(request)
 
 
+@app.post("/api/v1/templates/extract-profile")
+def extract_template_profile_endpoint(
+    request: ExtractProfileRequest,
+    _token: str = Depends(verify_service_token),
+) -> dict:
+    try:
+        raw_bytes = _load_bytes(request.file_path, request.content_base64)
+        profile = extract_template_profile(
+            request.filename,
+            raw_bytes,
+            document_category=request.document_category,
+        )
+        return {"profile": profile}
+    except (ValueError, FileNotFoundError) as error:
+        raise HTTPException(status_code=400, detail=str(error)) from error
+
+
+@app.post("/api/v1/jobs/template-check")
+def start_template_check_job(
+    request: TemplateCheckRequest,
+    _token: str = Depends(verify_service_token),
+) -> dict:
+    return dispatch_background_job("template_check", request.model_dump(by_alias=True))
+
+
+@app.post("/api/v1/jobs/grammar-check")
+def start_grammar_check_job(
+    request: GrammarCheckRequest,
+    _token: str = Depends(verify_service_token),
+) -> dict:
+    return dispatch_background_job("grammar_check", request.model_dump(by_alias=True))
+
+
+@app.post("/api/v1/jobs/summarize")
+def start_summarize_job(
+    request: SummarizeRequest,
+    _token: str = Depends(verify_service_token),
+) -> dict:
+    return dispatch_summarization_job(request)
+
+
+@app.post("/api/v1/jobs/version-compare")
+def start_version_compare_job(
+    request: VersionCompareRequest,
+    _token: str = Depends(verify_service_token),
+) -> dict:
+    return dispatch_background_job("version_compare", request.model_dump(by_alias=True))
+
+
+@app.get("/api/v1/jobs/{task_id}")
+def get_generic_job_status(
+    task_id: str,
+    _token: str = Depends(verify_service_token),
+) -> dict:
+    return get_summarization_job_status(task_id)
+
+
 @app.post("/api/v1/summarize")
 def start_summarization(
     request: SummarizeRequest,
@@ -165,4 +230,4 @@ def grammar_check(
     request: GrammarCheckRequest,
     _token: str = Depends(verify_service_token),
 ) -> dict:
-    return check_grammar(request)
+    return check_grammar_http(request)

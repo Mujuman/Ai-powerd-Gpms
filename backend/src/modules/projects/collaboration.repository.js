@@ -271,13 +271,15 @@ export async function updateDocumentGrammarReport(connection, documentId, report
 export async function createAiJob(connection, job) {
   await connection.execute(
     `INSERT INTO document_ai_jobs
-       (id, document_id, group_id, job_type, ai_task_id, status, attempts,
-        result_json, error_message, requested_by, completed_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, document_id, secondary_document_id, group_id, template_id, job_type,
+        ai_task_id, status, attempts, result_json, error_message, requested_by, completed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     [
       job.id,
       job.documentId,
+      job.secondaryDocumentId ?? null,
       job.groupId,
+      job.templateId ?? null,
       job.jobType,
       job.aiTaskId ?? null,
       job.status ?? 'Pending',
@@ -296,6 +298,7 @@ export async function updateAiJob(connection, jobId, changes) {
   if (changes.status !== undefined) { columns.push('status = ?'); params.push(changes.status) }
   if (changes.aiTaskId !== undefined) { columns.push('ai_task_id = ?'); params.push(changes.aiTaskId) }
   if (changes.attempts !== undefined) { columns.push('attempts = ?'); params.push(changes.attempts) }
+  if (changes.templateId !== undefined) { columns.push('template_id = ?'); params.push(changes.templateId ?? null) }
   if (changes.result !== undefined) {
     columns.push('result_json = ?')
     params.push(changes.result ? JSON.stringify(changes.result) : null)
@@ -323,14 +326,21 @@ function mapAiJobRow(row) {
 
 export async function findAiJob(connection, jobId) {
   const [rows] = await connection.execute(
-    `SELECT j.id, j.document_id AS documentId, j.group_id AS groupId,
+    `SELECT j.id, j.document_id AS documentId,
+            j.secondary_document_id AS secondaryDocumentId,
+            j.group_id AS groupId, j.template_id AS templateId,
             j.job_type AS jobType, j.ai_task_id AS aiTaskId, j.status,
             j.attempts, j.result_json AS result, j.error_message AS errorMessage,
             j.requested_by AS requestedBy, j.created_at AS createdAt,
             j.updated_at AS updatedAt, j.completed_at AS completedAt,
-            pd.original_filename AS fileName
+            pd.original_filename AS fileName,
+            pd.version AS primaryVersion,
+            pd.document_category AS documentCategory,
+            spd.original_filename AS secondaryFileName,
+            spd.version AS secondaryVersion
        FROM document_ai_jobs j
        JOIN project_documents pd ON pd.id = j.document_id
+       LEFT JOIN project_documents spd ON spd.id = j.secondary_document_id
       WHERE j.id = ?
       LIMIT 1`,
     [jobId],
@@ -338,21 +348,35 @@ export async function findAiJob(connection, jobId) {
   return mapAiJobRow(rows[0])
 }
 
-export async function listGroupAiJobs(connection, groupId) {
+export async function listGroupAiJobs(connection, groupId, options = {}) {
+  const clauses = ['j.group_id = ?']
+  const params = [groupId]
+  if (options.jobType) {
+    clauses.push('j.job_type = ?')
+    params.push(options.jobType)
+  }
   const [rows] = await connection.execute(
-    `SELECT j.id, j.document_id AS documentId, j.group_id AS groupId,
+    `SELECT j.id, j.document_id AS documentId,
+            j.secondary_document_id AS secondaryDocumentId,
+            j.group_id AS groupId, j.template_id AS templateId,
             j.job_type AS jobType, j.ai_task_id AS aiTaskId, j.status,
             j.attempts, j.result_json AS result, j.error_message AS errorMessage,
             j.requested_by AS requestedBy, u.full_name AS requestedByName,
             j.created_at AS createdAt, j.updated_at AS updatedAt,
-            j.completed_at AS completedAt, pd.original_filename AS fileName
+            j.completed_at AS completedAt,
+            pd.original_filename AS fileName,
+            pd.version AS primaryVersion,
+            pd.document_category AS documentCategory,
+            spd.original_filename AS secondaryFileName,
+            spd.version AS secondaryVersion
        FROM document_ai_jobs j
        JOIN project_documents pd ON pd.id = j.document_id
+       LEFT JOIN project_documents spd ON spd.id = j.secondary_document_id
        LEFT JOIN users u ON u.id = j.requested_by
-      WHERE j.group_id = ?
+      WHERE ${clauses.join(' AND ')}
       ORDER BY j.created_at DESC
       LIMIT 100`,
-    [groupId],
+    params,
   )
   return rows.map(mapAiJobRow)
 }

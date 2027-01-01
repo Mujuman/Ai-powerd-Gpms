@@ -9,13 +9,14 @@ import { notifyGroupStudents, notifyUsers } from '../notifications/notifications
 import {
   analyzeSimilarity,
   generateProjectTitles,
-  getSummaryJobStatus,
+  getAiJobStatus,
   localTfidfSimilarity,
-  requestDocumentSummary,
-  requestGrammarCheck,
+  startGrammarCheckJob,
+  startSummarizeJob,
+  startTemplateCheckJob,
+  startVersionCompareJob,
 } from './ai-client.js'
 import {
-  checkDocumentAgainstTemplate,
   compareDocumentTexts,
   extractDocumentContent,
 } from './document-inspector.js'
@@ -226,9 +227,28 @@ export async function sendMessage(groupId, body, actor) {
   return repository.listMessages(pool, groupId)
 }
 
+function sanitizeDocumentForRole(row, role) {
+  if (role === 'student' || role === 'examiner') {
+    const {
+      templateId,
+      templateCheckStatus,
+      templateReport,
+      grammarReport,
+      ...safe
+    } = row
+    return safe
+  }
+  if (role === 'department_head') {
+    const { grammarReport, ...safe } = row
+    return safe
+  }
+  return row
+}
+
 export async function listDocuments(groupId, actor) {
   await authorizeGroup(groupId, actor)
-  return repository.listDocuments(pool, groupId)
+  const rows = await repository.listDocuments(pool, groupId)
+  return rows.map((row) => sanitizeDocumentForRole(row, actor.role))
 }
 
 export async function uploadDocument(groupId, documentType, file, actor, options = {}) {
@@ -238,32 +258,11 @@ export async function uploadDocument(groupId, documentType, file, actor, options
   const documentCategory = options.documentCategory
     ?? (documentType === 'defense_correction' ? 'defense_correction' : 'advisor_document')
 
-  const group = await authorizeGroup(groupId, actor)
+  await authorizeGroup(groupId, actor)
   if (documentType === 'defense_correction'
     && !await repository.hasRevisionRequiredAssessment(pool, groupId)) {
     throw new HttpError(409, 'Defense corrections can be uploaded after an examiner requests revisions')
   }
-
-  let selectedTemplate = null
-  if (options.templateId) {
-    selectedTemplate = await templatesRepository.findTemplateById(pool, options.templateId)
-    if (!selectedTemplate || selectedTemplate.departmentId !== group.departmentId) {
-      throw new HttpError(404, 'Selected document template not found')
-    }
-  } else {
-    selectedTemplate = await templatesRepository.findActiveTemplateForCategory(
-      pool,
-      group.departmentId,
-      documentCategory,
-    )
-  }
-
-  const extracted = extractDocumentContent(file.buffer, file.mimetype, originalFilename)
-  const templateCheck = checkDocumentAgainstTemplate(
-    extracted,
-    { mimeType: file.mimetype, filename: originalFilename },
-    selectedTemplate,
-  )
 
   const document = {
     id: randomUUID(),
@@ -271,10 +270,10 @@ export async function uploadDocument(groupId, documentType, file, actor, options
     documentType,
     documentCategory,
     version: 1,
-    templateId: selectedTemplate?.id ?? null,
-    templateCheckStatus: templateCheck.status,
-    templateReport: templateCheck.report,
-    wordCount: extracted.wordCount,
+    templateId: null,
+    templateCheckStatus: 'not_checked',
+    templateReport: null,
+    wordCount: null,
     originalFilename,
     mimeType: file.mimetype,
     sizeBytes: file.size,
@@ -325,27 +324,13 @@ export async function uploadDocument(groupId, documentType, file, actor, options
       document.version = await repository.nextDocumentVersion(connection, groupId, documentCategory)
       await repository.createDocument(connection, document)
 
-      if (selectedTemplate) {
-        await repository.createAiJob(connection, {
-          id: randomUUID(),
-          documentId: document.id,
-          groupId,
-          jobType: 'template_check',
-          status: 'Completed',
-          attempts: 1,
-          result: templateCheck.report,
-          requestedBy: actor.id,
-          completedAt: new Date(),
-        })
-      }
-
       const advisorUserId = await repository.getActiveAdvisorId(connection, groupId)
       if (advisorUserId) {
         await notifyUsers(connection, [advisorUserId], {
           category: 'document',
           title: 'New project document uploaded',
           message: `${actor.fullName} uploaded "${originalFilename}" (${documentCategory}, v${document.version}).`,
-          link: '/advisor/projects',
+          link: '/advisor/documents',
         })
       }
 
@@ -360,7 +345,6 @@ export async function uploadDocument(groupId, documentType, file, actor, options
           documentType,
           documentCategory,
           version: document.version,
-          templateCheckStatus: templateCheck.status,
           sizeBytes: file.size,
         },
       })
@@ -385,132 +369,128 @@ export async function uploadDocument(groupId, documentType, file, actor, options
     fileName: saved.fileName,
     mimeType: saved.mimeType,
     sizeBytes: saved.sizeBytes,
-    wordCount: saved.wordCount,
-    templateCheckStatus: saved.templateCheckStatus,
-    templateReport: saved.templateReport,
     uploadedAt: saved.uploadedAt,
     reviewStatus: saved.reviewStatus,
   }
 }
 
-export async function runDocumentTemplateCheck(documentId, templateId, actor) {
+async function resolveConfirmedTemplateForDocument(doc, group, requestedTemplateId) {
+  let template = null
+  if (requestedTemplateId) {
+    template = await templatesRepository.findTemplateById(pool, requestedTemplateId)
+    if (!template || template.departmentId !== group.departmentId) {
+      throw new HttpError(404, 'Department template not found')
+    }
+  } else {
+    const category = doc.documentCategory === 'research'
+      ? 'research'
+      : doc.documentCategory === 'final_report'
+        ? 'final_report'
+        : 'proposal'
+    template = await templatesRepository.findActiveTemplateForCategory(pool, group.departmentId, category)
+  }
+  if (!template) {
+    throw new HttpError(
+      400,
+      'No active department template is configured for this document type. Ask your Department Head to upload, confirm, and activate one.',
+    )
+  }
+  if (!template.confirmedProfile) {
+    throw new HttpError(
+      400,
+      'This department template has not been confirmed by the Department Head yet.',
+    )
+  }
+  return template
+}
+
+export async function runDocumentTemplateCheck(documentId, templateId, actor, headingThreshold = 0.6) {
+  if (actor.role !== 'academic_advisor') {
+    throw new HttpError(403, 'Only the assigned academic advisor may run template checks')
+  }
   const doc = await repository.findDocument(pool, documentId)
   if (!doc) throw new HttpError(404, 'Project document not found')
   const group = await authorizeGroup(doc.groupId, actor)
-
-  const template = templateId
-    ? await templatesRepository.findTemplateById(pool, templateId)
-    : await templatesRepository.findActiveTemplateForCategory(
-      pool,
-      group.departmentId,
-      doc.documentCategory || 'advisor_document',
-    )
-  if (templateId && (!template || template.departmentId !== group.departmentId)) {
-    throw new HttpError(404, 'Template not found')
-  }
+  const template = await resolveConfirmedTemplateForDocument(doc, group, templateId)
 
   const buffer = await readFile(resolveDocumentPath(doc.storageKey))
-  const extracted = extractDocumentContent(buffer, doc.mimeType, doc.fileName)
-  const templateCheck = checkDocumentAgainstTemplate(
-    extracted,
-    { mimeType: doc.mimeType, filename: doc.fileName },
-    template,
-  )
+  const dispatch = await startTemplateCheckJob({
+    filename: doc.fileName,
+    contentBase64: buffer.toString('base64'),
+    confirmedProfile: template.confirmedProfile,
+    headingThreshold,
+    includeAiExplanations: true,
+  })
 
+  const jobId = randomUUID()
   await withTransaction(pool, async (connection) => {
-    await repository.updateDocumentTemplateReport(connection, documentId, {
-      templateId: template?.id ?? null,
-      templateCheckStatus: templateCheck.status,
-      templateReport: templateCheck.report,
-      wordCount: extracted.wordCount,
-    })
     await repository.createAiJob(connection, {
-      id: randomUUID(),
+      id: jobId,
       documentId,
       groupId: doc.groupId,
+      templateId: template.id,
       jobType: 'template_check',
-      status: 'Completed',
+      aiTaskId: dispatch.taskId,
+      status: dispatch.status ?? 'Pending',
       attempts: 1,
-      result: templateCheck.report,
       requestedBy: actor.id,
-      completedAt: new Date(),
     })
     await recordAudit(connection, {
       userId: actor.id,
-      action: 'project_document.template_check',
-      targetType: 'project_document',
-      targetId: documentId,
+      action: 'project_document.template_check_request',
+      targetType: 'document_ai_job',
+      targetId: jobId,
       remoteAddress: actor.remoteAddress,
-      metadata: { templateId: template?.id ?? null, status: templateCheck.status },
+      metadata: {
+        documentId,
+        templateId: template.id,
+        templateVersion: template.version,
+        aiTaskId: dispatch.taskId,
+      },
     })
   })
 
-  return {
-    documentId,
-    templateCheckStatus: templateCheck.status,
-    templateReport: templateCheck.report,
-    wordCount: extracted.wordCount,
-  }
+  return repository.findAiJob(pool, jobId)
 }
 
 export async function runDocumentGrammarCheck(documentId, language, actor) {
-  if (!['student', 'academic_advisor'].includes(actor.role)) {
-    throw new HttpError(403, 'Only group students and assigned advisors may run grammar checks')
+  if (actor.role !== 'academic_advisor') {
+    throw new HttpError(403, 'Only the assigned academic advisor may run grammar checks')
   }
   const doc = await repository.findDocument(pool, documentId)
   if (!doc) throw new HttpError(404, 'Project document not found')
   await authorizeGroup(doc.groupId, actor)
 
   const buffer = await readFile(resolveDocumentPath(doc.storageKey))
-  const jobId = randomUUID()
-  let grammarReport
-  try {
-    grammarReport = await requestGrammarCheck({
-      filename: doc.fileName,
-      contentBase64: buffer.toString('base64'),
-      language,
-    })
-  } catch (error) {
-    await withTransaction(pool, async (connection) => {
-      await repository.createAiJob(connection, {
-        id: jobId,
-        documentId,
-        groupId: doc.groupId,
-        jobType: 'grammar_check',
-        status: 'Failed',
-        attempts: 1,
-        errorMessage: error.message,
-        requestedBy: actor.id,
-        completedAt: new Date(),
-      })
-    })
-    throw error
-  }
+  const dispatch = await startGrammarCheckJob({
+    filename: doc.fileName,
+    contentBase64: buffer.toString('base64'),
+    language: language || 'en-US',
+  })
 
+  const jobId = randomUUID()
   await withTransaction(pool, async (connection) => {
-    await repository.updateDocumentGrammarReport(connection, documentId, grammarReport)
     await repository.createAiJob(connection, {
       id: jobId,
       documentId,
       groupId: doc.groupId,
       jobType: 'grammar_check',
-      status: 'Completed',
+      aiTaskId: dispatch.taskId,
+      status: dispatch.status ?? 'Pending',
       attempts: 1,
-      result: grammarReport,
       requestedBy: actor.id,
-      completedAt: new Date(),
     })
     await recordAudit(connection, {
       userId: actor.id,
-      action: 'project_document.grammar_check',
-      targetType: 'project_document',
-      targetId: documentId,
+      action: 'project_document.grammar_check_request',
+      targetType: 'document_ai_job',
+      targetId: jobId,
       remoteAddress: actor.remoteAddress,
-      metadata: { engine: grammarReport.engine, issueCount: grammarReport.issueCount },
+      metadata: { documentId, language: language || 'en-US', aiTaskId: dispatch.taskId },
     })
   })
 
-  return { jobId, documentId, grammarReport }
+  return repository.findAiJob(pool, jobId)
 }
 
 export async function requestDocumentSummarization(documentId, actor) {
@@ -524,7 +504,7 @@ export async function requestDocumentSummarization(documentId, actor) {
   const buffer = await readFile(resolveDocumentPath(doc.storageKey))
   const jobId = randomUUID()
 
-  const dispatch = await requestDocumentSummary({
+  const dispatch = await startSummarizeJob({
     filename: doc.fileName,
     contentBase64: buffer.toString('base64'),
     documentTitle: doc.fileName,
@@ -554,31 +534,115 @@ export async function requestDocumentSummarization(documentId, actor) {
   return repository.findAiJob(pool, jobId)
 }
 
-export async function retryDocumentSummarization(documentId, jobId, actor) {
+export async function startDocumentVersionComparison(groupId, leftId, rightId, actor) {
   if (actor.role !== 'academic_advisor') {
-    throw new HttpError(403, 'Only an assigned academic advisor may retry AI document summaries')
+    throw new HttpError(403, 'Only the assigned academic advisor may compare document versions')
   }
-  const doc = await repository.findDocument(pool, documentId)
-  if (!doc) throw new HttpError(404, 'Project document not found')
-  await authorizeGroup(doc.groupId, actor)
+  await authorizeGroup(groupId, actor)
+  const [leftDoc, rightDoc] = await Promise.all([
+    repository.findDocument(pool, leftId),
+    repository.findDocument(pool, rightId),
+  ])
+  if (!leftDoc || leftDoc.groupId !== groupId || !rightDoc || rightDoc.groupId !== groupId) {
+    throw new HttpError(404, 'Both documents must belong to this project group')
+  }
 
-  const job = await repository.findAiJob(pool, jobId)
-  if (!job || job.documentId !== documentId || job.jobType !== 'summarize') {
-    throw new HttpError(404, 'Summarization job not found')
+  const [leftBuffer, rightBuffer] = await Promise.all([
+    readFile(resolveDocumentPath(leftDoc.storageKey)),
+    readFile(resolveDocumentPath(rightDoc.storageKey)),
+  ])
+  const dispatch = await startVersionCompareJob({
+    left: {
+      filename: leftDoc.fileName,
+      contentBase64: leftBuffer.toString('base64'),
+      version: leftDoc.version,
+    },
+    right: {
+      filename: rightDoc.fileName,
+      contentBase64: rightBuffer.toString('base64'),
+      version: rightDoc.version,
+    },
+  })
+
+  const jobId = randomUUID()
+  await withTransaction(pool, async (connection) => {
+    await repository.createAiJob(connection, {
+      id: jobId,
+      documentId: rightDoc.id,
+      secondaryDocumentId: leftDoc.id,
+      groupId,
+      jobType: 'version_compare',
+      aiTaskId: dispatch.taskId,
+      status: dispatch.status ?? 'Pending',
+      attempts: 1,
+      requestedBy: actor.id,
+    })
+    await recordAudit(connection, {
+      userId: actor.id,
+      action: 'project_document.version_compare_request',
+      targetType: 'document_ai_job',
+      targetId: jobId,
+      remoteAddress: actor.remoteAddress,
+      metadata: { groupId, leftId, rightId, aiTaskId: dispatch.taskId },
+    })
+  })
+
+  return repository.findAiJob(pool, jobId)
+}
+
+export async function retryAiJob(jobId, actor, expectedDocumentId = null) {
+  if (actor.role !== 'academic_advisor') {
+    throw new HttpError(403, 'Only an assigned academic advisor may retry AI document jobs')
   }
+  const job = await repository.findAiJob(pool, jobId)
+  if (!job || (expectedDocumentId && job.documentId !== expectedDocumentId)) {
+    throw new HttpError(404, 'AI document job not found')
+  }
+  const group = await authorizeGroup(job.groupId, actor)
   if (job.status !== 'Failed') {
-    throw new HttpError(409, 'Only failed summarization jobs can be retried')
+    throw new HttpError(409, 'Only failed jobs can be retried')
   }
   if (Number(job.attempts ?? 0) >= 4) {
-    throw new HttpError(409, 'Maximum retry attempts reached for this summarization job')
+    throw new HttpError(409, 'Maximum retry attempts reached for this AI job')
   }
 
+  const doc = await repository.findDocument(pool, job.documentId)
+  if (!doc) throw new HttpError(404, 'Project document not found')
   const buffer = await readFile(resolveDocumentPath(doc.storageKey))
-  const dispatch = await requestDocumentSummary({
-    filename: doc.fileName,
-    contentBase64: buffer.toString('base64'),
-    documentTitle: doc.fileName,
-  })
+
+  let dispatch
+  if (job.jobType === 'template_check') {
+    const template = await resolveConfirmedTemplateForDocument(doc, group, job.templateId)
+    dispatch = await startTemplateCheckJob({
+      filename: doc.fileName,
+      contentBase64: buffer.toString('base64'),
+      confirmedProfile: template.confirmedProfile,
+      includeAiExplanations: true,
+    })
+  } else if (job.jobType === 'grammar_check') {
+    dispatch = await startGrammarCheckJob({
+      filename: doc.fileName,
+      contentBase64: buffer.toString('base64'),
+      language: 'en-US',
+    })
+  } else if (job.jobType === 'version_compare') {
+    if (!job.secondaryDocumentId) {
+      throw new HttpError(400, 'Original left-side document is no longer available for comparison retry')
+    }
+    const leftDoc = await repository.findDocument(pool, job.secondaryDocumentId)
+    if (!leftDoc) throw new HttpError(404, 'Comparison document not found')
+    const leftBuffer = await readFile(resolveDocumentPath(leftDoc.storageKey))
+    dispatch = await startVersionCompareJob({
+      left: { filename: leftDoc.fileName, contentBase64: leftBuffer.toString('base64'), version: leftDoc.version },
+      right: { filename: doc.fileName, contentBase64: buffer.toString('base64'), version: doc.version },
+    })
+  } else {
+    dispatch = await startSummarizeJob({
+      filename: doc.fileName,
+      contentBase64: buffer.toString('base64'),
+      documentTitle: doc.fileName,
+    })
+  }
 
   await withTransaction(pool, async (connection) => {
     await repository.updateAiJob(connection, jobId, {
@@ -591,51 +655,83 @@ export async function retryDocumentSummarization(documentId, jobId, actor) {
     })
     await recordAudit(connection, {
       userId: actor.id,
-      action: 'project_document.summarize_retry',
+      action: `project_document.${job.jobType}_retry`,
       targetType: 'document_ai_job',
       targetId: jobId,
       remoteAddress: actor.remoteAddress,
-      metadata: { documentId, aiTaskId: dispatch.taskId },
+      metadata: { documentId: doc.id, jobType: job.jobType, aiTaskId: dispatch.taskId },
     })
   })
 
   return repository.findAiJob(pool, jobId)
 }
 
-export async function listGroupAiJobs(groupId, actor) {
-  await authorizeGroup(groupId, actor)
-  const jobs = await repository.listGroupAiJobs(pool, groupId)
+export async function retryDocumentSummarization(documentId, jobId, actor) {
+  return retryAiJob(jobId, actor, documentId)
+}
 
-  for (const job of jobs) {
-    if (job.jobType === 'summarize' && job.aiTaskId && (job.status === 'Pending' || job.status === 'Processing')) {
-      try {
-        const remote = await getSummaryJobStatus(job.aiTaskId)
-        if (remote.status && (remote.status !== job.status || remote.status === 'Completed' || remote.status === 'Failed')) {
-          const completedAt = (remote.status === 'Completed' || remote.status === 'Failed') ? new Date() : null
-          await withTransaction(pool, async (connection) => {
-            await repository.updateAiJob(connection, job.id, {
-              status: remote.status,
-              attempts: remote.attempts ?? job.attempts,
-              result: remote.result ?? null,
-              errorMessage: remote.error ?? null,
-              completedAt,
-            })
-            if (remote.status === 'Completed' && job.requestedBy) {
-              await notifyUsers(connection, [job.requestedBy], {
-                category: 'document',
-                title: 'AI document summary ready',
-                message: `The summary for "${job.fileName}" is ready.`,
-                link: '/advisor/projects',
+const JOB_ROUTE_MAP = {
+  template_check: '/advisor/documents/template-check',
+  grammar_check: '/advisor/documents/grammar-check',
+  summarize: '/advisor/documents/summary',
+  version_compare: '/advisor/documents/compare',
+}
+
+export async function listGroupAiJobs(groupId, actor, options = {}) {
+  if (!['academic_advisor', 'department_head'].includes(actor.role)) {
+    throw new HttpError(403, 'Only assigned advisors or department heads may view AI document jobs')
+  }
+  await authorizeGroup(groupId, actor)
+  const effectiveFilter = actor.role === 'department_head'
+    ? { jobType: 'template_check' }
+    : options
+  const jobs = await repository.listGroupAiJobs(pool, groupId, effectiveFilter)
+
+  if (actor.role === 'academic_advisor') {
+    for (const job of jobs) {
+      if (job.aiTaskId && (job.status === 'Pending' || job.status === 'Processing')) {
+        try {
+          const remote = await getAiJobStatus(job.aiTaskId)
+          if (remote.status && (remote.status !== job.status || remote.status === 'Completed' || remote.status === 'Failed')) {
+            const completedAt = (remote.status === 'Completed' || remote.status === 'Failed') ? new Date() : null
+            await withTransaction(pool, async (connection) => {
+              await repository.updateAiJob(connection, job.id, {
+                status: remote.status,
+                attempts: remote.attempts ?? job.attempts,
+                result: remote.result ?? null,
+                errorMessage: remote.error ?? null,
+                completedAt,
               })
-            }
-          })
-          job.status = remote.status
-          job.result = remote.result ?? null
-          job.errorMessage = remote.error ?? null
-          job.completedAt = completedAt
+              if (remote.status === 'Completed' && remote.result) {
+                if (job.jobType === 'template_check') {
+                  await repository.updateDocumentTemplateReport(connection, job.documentId, {
+                    templateId: job.templateId ?? null,
+                    templateCheckStatus: remote.result.overallStatus || 'warnings',
+                    templateReport: remote.result,
+                    wordCount: remote.result.summary?.wordCount ?? null,
+                  })
+                } else if (job.jobType === 'grammar_check') {
+                  await repository.updateDocumentGrammarReport(connection, job.documentId, remote.result)
+                }
+              }
+              if (remote.status === 'Completed' && job.requestedBy) {
+                await notifyUsers(connection, [job.requestedBy], {
+                  category: 'document',
+                  title: 'Document AI analysis complete',
+                  message: `The ${job.jobType.replace('_', ' ')} result for "${job.fileName}" is ready.`,
+                  link: JOB_ROUTE_MAP[job.jobType] || '/advisor/documents',
+                })
+              }
+            })
+            job.status = remote.status
+            job.attempts = remote.attempts ?? job.attempts
+            job.result = remote.result ?? null
+            job.errorMessage = remote.error ?? null
+            job.completedAt = completedAt
+          }
+        } catch {
+          // Non-blocking: keep existing DB state if AI service is temporarily unreachable
         }
-      } catch {
-        // Non-blocking: keep existing DB state if AI service is temporarily unreachable
       }
     }
   }
@@ -643,6 +739,9 @@ export async function listGroupAiJobs(groupId, actor) {
 }
 
 export async function compareGroupDocuments(groupId, leftId, rightId, actor) {
+  if (actor.role !== 'academic_advisor') {
+    throw new HttpError(403, 'Only the assigned academic advisor may compare document versions')
+  }
   await authorizeGroup(groupId, actor)
   const [leftDoc, rightDoc] = await Promise.all([
     repository.findDocument(pool, leftId),

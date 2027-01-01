@@ -1,6 +1,7 @@
 import { ZodError, z } from 'zod'
 import { HttpError } from '../../utils/http-error.js'
 import {
+  aiJobsQuerySchema,
   compareDocumentsQuerySchema,
   correctionReviewSchema,
   feedbackItemAddressSchema,
@@ -103,10 +104,15 @@ export const collaborationController = {
   runTemplateCheck: async (request, response, next) => {
     try {
       const documentId = parse(uuid, request.params.documentId)
-      const { templateId } = parse(templateCheckBodySchema, request.body ?? {})
-      response.json({
+      const { templateId, headingThreshold } = parse(templateCheckBodySchema, request.body ?? {})
+      response.status(202).json({
         success: true,
-        data: await service.runDocumentTemplateCheck(documentId, templateId ?? null, actor(request)),
+        data: await service.runDocumentTemplateCheck(
+          documentId,
+          templateId ?? null,
+          actor(request),
+          headingThreshold,
+        ),
       })
     } catch (error) { next(error) }
   },
@@ -114,7 +120,7 @@ export const collaborationController = {
     try {
       const documentId = parse(uuid, request.params.documentId)
       const { language } = parse(grammarCheckBodySchema, request.body ?? {})
-      response.json({
+      response.status(202).json({
         success: true,
         data: await service.runDocumentGrammarCheck(documentId, language, actor(request)),
       })
@@ -129,6 +135,16 @@ export const collaborationController = {
       })
     } catch (error) { next(error) }
   },
+  startCompareDocuments: async (request, response, next) => {
+    try {
+      const groupId = parse(uuid, request.params.groupId)
+      const { leftId, rightId } = parse(compareDocumentsQuerySchema, request.body ?? {})
+      response.status(202).json({
+        success: true,
+        data: await service.startDocumentVersionComparison(groupId, leftId, rightId, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
   retrySummarizeDocument: async (request, response, next) => {
     try {
       const documentId = parse(uuid, request.params.documentId)
@@ -139,12 +155,22 @@ export const collaborationController = {
       })
     } catch (error) { next(error) }
   },
+  retryAiJob: async (request, response, next) => {
+    try {
+      const jobId = parse(uuid, request.params.jobId)
+      response.status(202).json({
+        success: true,
+        data: await service.retryAiJob(jobId, actor(request)),
+      })
+    } catch (error) { next(error) }
+  },
   listGroupAiJobs: async (request, response, next) => {
     try {
       const groupId = parse(uuid, request.params.groupId)
+      const query = parse(aiJobsQuerySchema, request.query)
       response.json({
         success: true,
-        data: await service.listGroupAiJobs(groupId, actor(request)),
+        data: await service.listGroupAiJobs(groupId, actor(request), query),
       })
     } catch (error) { next(error) }
   },

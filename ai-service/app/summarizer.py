@@ -1,4 +1,5 @@
 import base64
+import difflib
 import io
 import json
 import logging
@@ -23,9 +24,6 @@ NUM_BANDS = 10
 MAX_RETRIES = 3
 SUPPORTED_EXTENSIONS = {".docx", ".pdf", ".txt"}
 
-_jobs_lock = threading.Lock()
-_memory_jobs: dict[str, dict] = {}
-
 
 class SummarizeRequest(BaseModel):
     file_path: str | None = Field(default=None, alias="filePath", max_length=1000)
@@ -43,6 +41,26 @@ class SummarizeRequest(BaseModel):
         if self.content_base64 and not self.filename:
             raise ValueError("filename is required when sending contentBase64")
         return self
+
+
+class VersionCompareDocument(BaseModel):
+    file_path: str | None = Field(default=None, alias="filePath", max_length=1000)
+    filename: str = Field(min_length=1, max_length=255)
+    content_base64: str | None = Field(default=None, alias="contentBase64")
+    version: int | None = None
+
+    model_config = {"populate_by_name": True}
+
+    @model_validator(mode="after")
+    def validate_source(self):
+        if not self.file_path and not self.content_base64:
+            raise ValueError("Provide filePath or contentBase64 for each document")
+        return self
+
+
+class VersionCompareRequest(BaseModel):
+    left: VersionCompareDocument
+    right: VersionCompareDocument
 
 
 def _extract_docx_text(raw_bytes: bytes) -> tuple[str, list[dict]]:
@@ -217,6 +235,9 @@ def summarize_document_sync(payload: dict) -> dict:
 
     return {
         "summary": summary_text,
+        "aiGenerated": True,
+        "reviewRequired": True,
+        "disclaimer": "AI-generated abstract. Review carefully against the source document before finalizing feedback.",
         "modelName": llm_model,
         "embeddingModel": embedding_model,
         "wordCount": len(text.split()),
@@ -237,6 +258,80 @@ def summarize_document_sync(payload: dict) -> dict:
             "llm": round(llm_ms, 1),
         },
     }
+
+
+def compare_documents_sync(payload: dict) -> dict:
+    req = VersionCompareRequest.model_validate(payload)
+    left_text, left_refs, _ = read_document_text(
+        SummarizeRequest(
+            filePath=req.left.file_path,
+            filename=req.left.filename,
+            contentBase64=req.left.content_base64,
+        )
+    )
+    right_text, right_refs, _ = read_document_text(
+        SummarizeRequest(
+            filePath=req.right.file_path,
+            filename=req.right.filename,
+            contentBase64=req.right.content_base64,
+        )
+    )
+
+    left_lines = [line.strip() for line in left_text.splitlines() if line.strip()]
+    right_lines = [line.strip() for line in right_text.splitlines() if line.strip()]
+
+    matcher = difflib.SequenceMatcher(a=left_lines, b=right_lines)
+    added: list[str] = []
+    removed: list[str] = []
+    unchanged_count = 0
+    for tag, i1, i2, j1, j2 in matcher.get_opcodes():
+        if tag == "equal":
+            unchanged_count += (i2 - i1)
+        elif tag in ("replace", "delete"):
+            removed.extend(left_lines[i1:i2])
+        if tag in ("replace", "insert"):
+            added.extend(right_lines[j1:j2])
+
+    similarity_score = None
+    embedding_model = None
+    if left_text.strip() and right_text.strip():
+        embedding_model, matrix = encode_texts(
+            [left_text[:9500], right_text[:9500]],
+            use_cache=True,
+        )
+        similarity_score = float(np.clip(matrix[0] @ matrix[1], -1.0, 1.0))
+
+    left_words = len(left_text.split())
+    right_words = len(right_text.split())
+    return {
+        "left": {
+            "filename": req.left.filename,
+            "version": req.left.version,
+            "wordCount": left_words,
+            "lineCount": len(left_lines),
+            "references": left_refs,
+        },
+        "right": {
+            "filename": req.right.filename,
+            "version": req.right.version,
+            "wordCount": right_words,
+            "lineCount": len(right_lines),
+            "references": right_refs,
+        },
+        "wordCountDelta": right_words - left_words,
+        "unchangedLineCount": unchanged_count,
+        "similarityScore": similarity_score,
+        "similarityModel": embedding_model,
+        "addedLines": added[:100],
+        "removedLines": removed[:100],
+        "totalAddedCount": len(added),
+        "totalRemovedCount": len(removed),
+    }
+
+
+# Backward-compatible helpers imported directly by tests/main
+_jobs_lock = threading.Lock()
+_memory_jobs: dict[str, dict] = {}
 
 
 def _job_file_path(task_id: str) -> Path:
@@ -272,53 +367,6 @@ def load_job_state(task_id: str) -> dict | None:
     return None
 
 
-def _run_thread_job(task_id: str, payload: dict) -> None:
-    last_error = None
-    for attempt in range(1, MAX_RETRIES + 2):  # 1 initial + 3 retries
-        save_job_state(task_id, {
-            "taskId": task_id,
-            "status": "Processing",
-            "attempts": attempt,
-            "result": None,
-            "error": None,
-            "backend": "thread",
-        })
-        try:
-            result = summarize_document_sync(payload)
-            save_job_state(task_id, {
-                "taskId": task_id,
-                "status": "Completed",
-                "attempts": attempt,
-                "result": result,
-                "error": None,
-                "backend": "thread",
-            })
-            return
-        except HTTPException as exc:
-            last_error = exc.detail
-        except Exception as exc:
-            last_error = str(exc)
-
-        logger.warning(
-            "Thread summarization attempt %d/%d failed for task=%s: %s",
-            attempt,
-            MAX_RETRIES + 1,
-            task_id,
-            last_error,
-        )
-        if attempt <= MAX_RETRIES:
-            time.sleep(min(2.0, 0.25 * attempt))
-
-    save_job_state(task_id, {
-        "taskId": task_id,
-        "status": "Failed",
-        "attempts": MAX_RETRIES + 1,
-        "result": None,
-        "error": str(last_error or "Summarization failed"),
-        "backend": "thread",
-    })
-
-
 def _can_use_celery() -> bool:
     mode = os.getenv("SUMMARIZE_DISPATCH_MODE", "auto").strip().lower()
     if mode == "thread":
@@ -344,29 +392,31 @@ def _can_use_celery() -> bool:
         return False
 
 
-def dispatch_summarization_job(request: SummarizeRequest) -> dict:
-    payload = request.model_dump(by_alias=True)
+def dispatch_background_job(job_type: str, payload: dict) -> dict:
     if _can_use_celery():
         try:
-            from app.tasks import summarize_document_task
+            from app.tasks import get_task_for_job_type
 
-            async_result = summarize_document_task.delay(payload)
+            task_fn = get_task_for_job_type(job_type)
+            async_result = task_fn.delay(payload)
             task_id = str(async_result.id)
             save_job_state(task_id, {
                 "taskId": task_id,
+                "jobType": job_type,
                 "status": "Pending",
                 "attempts": 0,
                 "result": None,
                 "error": None,
                 "backend": "celery",
             })
-            return {"taskId": task_id, "status": "Pending", "backend": "celery"}
+            return {"taskId": task_id, "jobType": job_type, "status": "Pending", "backend": "celery"}
         except Exception as error:
-            logger.warning("Celery dispatch failed, falling back to thread worker: %s", error)
+            logger.warning("Celery dispatch failed (%s), falling back to thread worker: %s", job_type, error)
 
     task_id = str(uuid.uuid4())
     save_job_state(task_id, {
         "taskId": task_id,
+        "jobType": job_type,
         "status": "Pending",
         "attempts": 0,
         "result": None,
@@ -374,13 +424,98 @@ def dispatch_summarization_job(request: SummarizeRequest) -> dict:
         "backend": "thread",
     })
     worker = threading.Thread(
-        target=_run_thread_job,
-        args=(task_id, payload),
-        name=f"summarize-{task_id[:8]}",
+        target=_run_thread_generic_job,
+        args=(task_id, job_type, payload),
+        name=f"{job_type}-{task_id[:8]}",
         daemon=True,
     )
     worker.start()
-    return {"taskId": task_id, "status": "Pending", "backend": "thread"}
+    return {"taskId": task_id, "jobType": job_type, "status": "Pending", "backend": "thread"}
+
+
+def execute_job_payload(job_type: str, payload: dict) -> dict:
+    if job_type == "summarize":
+        return summarize_document_sync(payload)
+    if job_type == "template_check":
+        from app.templates_ai import TemplateCheckRequest, _load_bytes, check_document_against_profile
+
+        req = TemplateCheckRequest.model_validate(payload)
+        raw_bytes = _load_bytes(req.file_path, req.content_base64)
+        return check_document_against_profile(
+            req.filename,
+            raw_bytes,
+            req.confirmed_profile,
+            heading_threshold=req.heading_threshold,
+            include_ai_explanations=req.include_ai_explanations,
+        )
+    if job_type == "grammar_check":
+        from app.grammar import GrammarCheckRequest, check_grammar
+
+        req = GrammarCheckRequest.model_validate(payload)
+        return check_grammar(req)
+    if job_type == "version_compare":
+        return compare_documents_sync(payload)
+    raise ValueError(f"Unsupported background job type: {job_type}")
+
+
+def _run_thread_generic_job(task_id: str, job_type: str, payload: dict) -> None:
+    from app.grammar import JavaRuntimeMissingError
+
+    last_error = None
+    for attempt in range(1, MAX_RETRIES + 2):
+        save_job_state(task_id, {
+            "taskId": task_id,
+            "jobType": job_type,
+            "status": "Processing",
+            "attempts": attempt,
+            "result": None,
+            "error": None,
+            "backend": "thread",
+        })
+        try:
+            result = execute_job_payload(job_type, payload)
+            save_job_state(task_id, {
+                "taskId": task_id,
+                "jobType": job_type,
+                "status": "Completed",
+                "attempts": attempt,
+                "result": result,
+                "error": None,
+                "backend": "thread",
+            })
+            return
+        except JavaRuntimeMissingError as exc:
+            last_error = str(exc)
+            break
+        except HTTPException as exc:
+            last_error = exc.detail
+        except Exception as exc:
+            last_error = str(exc)
+
+        logger.warning(
+            "Thread job (%s) attempt %d/%d failed for task=%s: %s",
+            job_type,
+            attempt,
+            MAX_RETRIES + 1,
+            task_id,
+            last_error,
+        )
+        if attempt <= MAX_RETRIES:
+            time.sleep(min(2.0, 0.25 * attempt))
+
+    save_job_state(task_id, {
+        "taskId": task_id,
+        "jobType": job_type,
+        "status": "Failed",
+        "attempts": MAX_RETRIES + 1,
+        "result": None,
+        "error": str(last_error or "Job failed"),
+        "backend": "thread",
+    })
+
+
+def dispatch_summarization_job(request: SummarizeRequest) -> dict:
+    return dispatch_background_job("summarize", request.model_dump(by_alias=True))
 
 
 def get_summarization_job_status(task_id: str) -> dict:
@@ -401,6 +536,7 @@ def get_summarization_job_status(task_id: str) -> dict:
                 meta = async_result.info if isinstance(async_result.info, dict) else {}
                 return {
                     "taskId": task_id,
+                    "jobType": stored.get("jobType"),
                     "status": "Processing",
                     "attempts": int(meta.get("attempts", stored.get("attempts", 1))),
                     "result": None,
@@ -410,6 +546,7 @@ def get_summarization_job_status(task_id: str) -> dict:
             if raw_state == "SUCCESS":
                 return {
                     "taskId": task_id,
+                    "jobType": stored.get("jobType"),
                     "status": "Completed",
                     "attempts": int(stored.get("attempts", 1)),
                     "result": async_result.result,
@@ -419,6 +556,7 @@ def get_summarization_job_status(task_id: str) -> dict:
             if raw_state in {"FAILURE", "REVOKED"}:
                 return {
                     "taskId": task_id,
+                    "jobType": stored.get("jobType"),
                     "status": "Failed",
                     "attempts": MAX_RETRIES + 1,
                     "result": None,
@@ -430,4 +568,4 @@ def get_summarization_job_status(task_id: str) -> dict:
 
     if stored:
         return stored
-    raise HTTPException(status_code=404, detail="Summarization task not found")
+    raise HTTPException(status_code=404, detail="Background AI task not found")

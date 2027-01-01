@@ -2,6 +2,12 @@ import { z } from 'zod'
 
 const uuid = z.string().uuid()
 
+export const TEMPLATE_DOCUMENT_CATEGORIES = [
+  'proposal',
+  'research',
+  'final_report',
+]
+
 export const DOCUMENT_CATEGORIES = [
   'proposal',
   'research',
@@ -14,31 +20,51 @@ export const DOCUMENT_CATEGORIES = [
 
 export const templateQuerySchema = z.object({
   departmentId: uuid.optional(),
-  category: z.enum(DOCUMENT_CATEGORIES).optional(),
+  category: z.enum(TEMPLATE_DOCUMENT_CATEGORIES).optional(),
 }).strict()
 
-export const createTemplateSchema = z.object({
+export const uploadTemplateBodySchema = z.object({
   departmentId: uuid.optional(),
-  documentCategory: z.enum(DOCUMENT_CATEGORIES),
+  documentCategory: z.enum(TEMPLATE_DOCUMENT_CATEGORIES),
   title: z.string().trim().min(2).max(160),
   description: z.string().trim().max(2000).optional().default(''),
-  requiredSections: z.array(z.string().trim().min(1).max(100)).min(1).max(30),
-  minWordCount: z.number().int().min(0).max(500000).optional().default(0),
-  maxWordCount: z.number().int().min(1).max(500000).nullable().optional().default(null),
-  allowedExtensions: z.array(z.enum(['pdf', 'docx'])).min(1).max(2).optional().default(['pdf', 'docx']),
-  requireHeadings: z.boolean().optional().default(true),
-}).strict().refine(
-  (value) => value.maxWordCount == null || value.maxWordCount >= value.minWordCount,
-  { path: ['maxWordCount'], message: 'Maximum word count must be greater than or equal to minimum word count' },
-)
+}).strict()
 
-export const updateTemplateSchema = z.object({
+const headingRuleSchema = z.object({
+  text: z.string().trim().min(1).max(200),
+  level: z.number().int().min(1).max(6).optional().default(1),
+  numbering: z.string().trim().max(40).nullable().optional(),
+  required: z.boolean().optional().default(true),
+  confidence: z.enum(['high', 'medium', 'low']).optional(),
+  page: z.number().int().min(1).nullable().optional(),
+}).passthrough()
+
+const requiredElementSchema = z.object({
+  key: z.string().trim().min(1).max(64),
+  label: z.string().trim().min(1).max(120),
+  required: z.boolean(),
+  detected: z.boolean().optional(),
+  page: z.number().int().min(1).nullable().optional(),
+  confidence: z.enum(['high', 'medium', 'low']).optional(),
+}).passthrough()
+
+export const confirmProfileSchema = z.object({
   title: z.string().trim().min(2).max(160).optional(),
   description: z.string().trim().max(2000).nullable().optional(),
-  requiredSections: z.array(z.string().trim().min(1).max(100)).min(1).max(30).optional(),
-  minWordCount: z.number().int().min(0).max(500000).optional(),
-  maxWordCount: z.number().int().min(1).max(500000).nullable().optional(),
-  allowedExtensions: z.array(z.enum(['pdf', 'docx'])).min(1).max(2).optional(),
-  requireHeadings: z.boolean().optional(),
-  isActive: z.boolean().optional(),
-}).strict().refine((value) => Object.keys(value).length > 0, 'At least one field is required')
+  confirmedProfile: z.object({
+    sourceFormat: z.enum(['pdf', 'docx']),
+    documentCategory: z.string().max(64).optional(),
+    extractionNotice: z.string().max(500).nullable().optional(),
+    headings: z.array(headingRuleSchema).max(100),
+    requiredElements: z.array(requiredElementSchema).min(1).max(25),
+    limits: z.object({
+      statedMinPages: z.number().int().min(1).max(2000).nullable().optional(),
+      statedMaxPages: z.number().int().min(1).max(2000).nullable().optional(),
+      statedMinWords: z.number().int().min(1).max(500000).nullable().optional(),
+      statedMaxWords: z.number().int().min(1).max(500000).nullable().optional(),
+      observedPages: z.number().int().min(0).nullable().optional(),
+      observedWords: z.number().int().min(0).nullable().optional(),
+    }).passthrough(),
+    formattingRules: z.record(z.string(), z.unknown()),
+  }).passthrough(),
+}).strict()
