@@ -192,7 +192,9 @@ export default function DocumentComparePage() {
                   <div className="template-format-summary">
                     <div className="template-format-chip">
                       <span className="muted-copy">Similarity</span>
-                      <strong>{result.similarityPercent ?? 0}%</strong>
+                      <strong>
+                        {result.similarityPercent ?? (result.similarityScore != null ? Math.round(result.similarityScore * 100) : 0)}%
+                      </strong>
                     </div>
                     <div className="template-format-chip">
                       <span className="muted-copy">Word delta</span>
@@ -202,17 +204,17 @@ export default function DocumentComparePage() {
                     </div>
                     <div className="template-format-chip">
                       <span className="muted-copy">Added lines</span>
-                      <strong>{result.addedCount ?? result.addedLines?.length ?? 0}</strong>
+                      <strong>{result.totalAddedCount ?? result.addedCount ?? result.addedLines?.length ?? 0}</strong>
                     </div>
                     <div className="template-format-chip">
                       <span className="muted-copy">Removed lines</span>
-                      <strong>{result.removedCount ?? result.removedLines?.length ?? 0}</strong>
+                      <strong>{result.totalRemovedCount ?? result.removedCount ?? result.removedLines?.length ?? 0}</strong>
                     </div>
                   </div>
 
                   <div className="diff-columns">
                     <article className="diff-column diff-removed">
-                      <strong>Removed lines ({result.removedCount ?? result.removedLines?.length ?? 0})</strong>
+                      <strong>Removed lines ({result.totalRemovedCount ?? result.removedCount ?? result.removedLines?.length ?? 0})</strong>
                       <ul>
                         {(result.removedLines ?? []).slice(0, 30).map((line, i) => (
                           <li key={i}>- {line}</li>
@@ -221,7 +223,7 @@ export default function DocumentComparePage() {
                       </ul>
                     </article>
                     <article className="diff-column diff-added">
-                      <strong>Added lines ({result.addedCount ?? result.addedLines?.length ?? 0})</strong>
+                      <strong>Added lines ({result.totalAddedCount ?? result.addedCount ?? result.addedLines?.length ?? 0})</strong>
                       <ul>
                         {(result.addedLines ?? []).slice(0, 30).map((line, i) => (
                           <li key={i}>+ {line}</li>

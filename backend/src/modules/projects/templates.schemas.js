@@ -65,6 +65,9 @@ export const confirmProfileSchema = z.object({
       observedPages: z.number().int().min(0).nullable().optional(),
       observedWords: z.number().int().min(0).nullable().optional(),
     }).passthrough(),
-    formattingRules: z.record(z.string(), z.unknown()),
+    formattingRules: z.union([
+      z.array(z.record(z.string(), z.unknown())),
+      z.record(z.string(), z.unknown()),
+    ]).default([]),
   }).passthrough(),
 }).strict()
