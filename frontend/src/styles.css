@@ -622,21 +622,44 @@ textarea.form-input {
 }
 
 .data-table th {
-  padding: 0.75rem 1rem;
+  padding: 0.85rem 1rem;
   text-align: left;
-  font-size: 0.78rem;
-  font-weight: 650;
-  color: #61708a;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: #52627a;
   text-transform: uppercase;
   letter-spacing: 0.04em;
   white-space: nowrap;
+  vertical-align: middle;
 }
 
 .data-table td {
-  padding: 0.75rem 1rem;
+  padding: 0.9rem 1rem;
   color: #17233c;
   border-bottom: 1px solid #f0f4f9;
-  vertical-align: middle;
+  vertical-align: top;
+  line-height: 1.45;
+}
+
+.data-table td > :first-child {
+  margin-top: 0;
+}
+
+.data-table td > :last-child {
+  margin-bottom: 0;
+}
+
+.data-table td .action-row {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.data-table td .form-input,
+.data-table td select.form-input {
+  min-height: 36px;
+  padding-top: 0.42rem;
+  padding-bottom: 0.42rem;
+  font-size: 0.86rem;
 }
 
 .data-table tbody tr:last-child td { border-bottom: none; }
@@ -3427,4 +3450,78 @@ textarea.form-input {
   .stacked-card-item {
     padding: 0.85rem;
   }
+}
+
+/* ── Parallel column & row alignment for Advisor Projects table ─────────── */
+.advisor-projects-table th:nth-child(1) { width: 12%; }
+.advisor-projects-table th:nth-child(2) { width: 11%; }
+.advisor-projects-table th:nth-child(3) { width: 29%; }
+.advisor-projects-table th:nth-child(4) { width: 23%; }
+.advisor-projects-table th:nth-child(5) { width: 25%; }
+
+.advisor-cell-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.45rem;
+}
+
+.advisor-members-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.advisor-member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 36px;
+  padding: 0.25rem 0;
+  border-bottom: 1px dashed #eef2f7;
+  font-size: 0.86rem;
+}
+
+.advisor-member-row:last-child {
+  border-bottom: none;
+}
+
+.advisor-mark-form {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.advisor-mark-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.advisor-mark-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px;
+  align-items: center;
+  gap: 0.65rem;
+  min-height: 36px;
+}
+
+.advisor-mark-row .form-label {
+  margin: 0;
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: #17233c;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.advisor-mark-row .form-input {
+  width: 96px;
+  text-align: right;
+}
+
+.advisor-mark-submit {
+  align-self: flex-end;
 }

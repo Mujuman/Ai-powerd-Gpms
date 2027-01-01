@@ -1,0 +1,1 @@
+{"taskId": "e4eac57f-0871-410a-8856-ffd08dc66bef", "jobType": "grammar_check", "status": "Failed", "attempts": 4, "result": null, "error": "LanguageTool grammar engine could not start because Java (JRE 17+) is missing or unreachable on the AI service host. Install Java and restart the AI service.", "backend": "thread"}

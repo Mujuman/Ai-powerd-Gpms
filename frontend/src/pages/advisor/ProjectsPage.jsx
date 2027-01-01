@@ -71,95 +71,108 @@ export default function AdvisorProjectsPage() {
       </div>}
       {projectsQuery.isLoading && <div className="table-loading" aria-busy="true">Loading assigned projects…</div>}
       <div className="table-wrapper">
-        <table className="data-table">
+        <table className="data-table advisor-projects-table">
           <thead>
             <tr>
               <th>Project group</th>
               <th>Assignment</th>
               <th>Project proposal</th>
               <th>Group leader & members</th>
-              <th>Advisor marks</th>
+              <th>Advisor marks ( / 100 )</th>
             </tr>
           </thead>
           <tbody>
             {projects.map((project) => (
               <tr key={project.groupId}>
                 <td>
-                  <strong>{project.groupName}</strong>
-                  <div className="muted-copy">{project.departmentName}</div>
+                  <div className="advisor-cell-stack">
+                    <strong>{project.groupName}</strong>
+                    <span className="muted-copy">{project.departmentName}</span>
+                  </div>
                 </td>
                 <td>
-                  <StatusBadge status={project.assignmentStatus ?? 'accepted'} />
-                  {project.assignmentStatus === 'pending' && (
-                    <div className="head-review-actions">
-                      <input
-                        className="form-input"
-                        placeholder="Reason required only if declining"
-                        value={declineNotes[project.groupId] ?? ''}
-                        onChange={(e) => setDeclineNotes((c) => ({ ...c, [project.groupId]: e.target.value }))}
-                      />
-                      <div className="action-row">
-                        <button
-                          type="button"
-                          className="btn-primary"
-                          disabled={respondMutation.isPending}
-                          onClick={() => respondMutation.mutate({ groupId: project.groupId, decision: 'accepted' })}
-                        >
-                          <Check size={14} /> Accept
-                        </button>
-                        <button
-                          type="button"
-                          className="btn-danger"
-                          disabled={respondMutation.isPending || !(declineNotes[project.groupId] ?? '').trim()}
-                          onClick={() => respondMutation.mutate({
-                            groupId: project.groupId,
-                            decision: 'rejected',
-                            note: declineNotes[project.groupId] ?? '',
-                          })}
-                        >
-                          <X size={14} /> Decline
-                        </button>
+                  <div className="advisor-cell-stack">
+                    <StatusBadge status={project.assignmentStatus ?? 'accepted'} />
+                    {project.assignmentStatus === 'pending' && (
+                      <div className="head-review-actions">
+                        <input
+                          className="form-input"
+                          placeholder="Reason required only if declining"
+                          value={declineNotes[project.groupId] ?? ''}
+                          onChange={(e) => setDeclineNotes((c) => ({ ...c, [project.groupId]: e.target.value }))}
+                        />
+                        <div className="action-row">
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            disabled={respondMutation.isPending}
+                            onClick={() => respondMutation.mutate({ groupId: project.groupId, decision: 'accepted' })}
+                          >
+                            <Check size={14} /> Accept
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-danger"
+                            disabled={respondMutation.isPending || !(declineNotes[project.groupId] ?? '').trim()}
+                            onClick={() => respondMutation.mutate({
+                              groupId: project.groupId,
+                              decision: 'rejected',
+                              note: declineNotes[project.groupId] ?? '',
+                            })}
+                          >
+                            <X size={14} /> Decline
+                          </button>
+                        </div>
                       </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </td>
                 <td>
-                  <strong>{project.title ?? 'Not submitted'}</strong>
-                  <p className="muted-copy">{project.description ?? ''}</p>
-                  {project.submissionStatus && <StatusBadge status={project.submissionStatus} />}
-                  {project.reviewNote && <p className="muted-copy">{project.reviewNote}</p>}
+                  <div className="advisor-cell-stack">
+                    <strong>{project.title ?? 'Not submitted'}</strong>
+                    {project.description && <p className="muted-copy">{project.description}</p>}
+                    {project.submissionStatus && <StatusBadge status={project.submissionStatus} />}
+                    {project.reviewNote && <p className="muted-copy">{project.reviewNote}</p>}
+                  </div>
                 </td>
                 <td>
-                  <div className="group-member-names">
+                  <div className="advisor-members-list">
                     {project.members.map((member) => (
-                      <span className="group-member-name" key={member.userId}>
-                        {member.fullName} ({member.studentId ?? 'no ID'})
+                      <div className="advisor-member-row" key={member.userId}>
+                        <span>{member.fullName} ({member.studentId ?? 'no ID'})</span>
                         {member.userId === project.leaderUserId && (
                           <span className="group-leader-badge">Leader</span>
                         )}
-                      </span>
+                      </div>
                     ))}
                   </div>
                 </td>
                 <td>
                   <form className="advisor-mark-form" onSubmit={(event) => saveMarks(event, project)}>
-                    <div className="group-member-names">
+                    <div className="advisor-mark-rows">
                       {project.members.map((member) => {
                         const key = `${project.groupId}:${member.userId}`
                         return (
-                          <label className="form-field" key={member.userId}>
-                            <span className="form-label">{member.fullName} (out of 100)</span>
-                            <input className="form-input" type="number" min="0" max="100" step="0.01"
+                          <label className="advisor-mark-row" key={member.userId}>
+                            <span className="form-label" title={member.fullName}>{member.fullName}</span>
+                            <input
+                              className="form-input"
+                              type="number"
+                              min="0"
+                              max="100"
+                              step="0.01"
+                              placeholder="0–100"
                               value={markInputs[key] ?? member.advisorMark ?? ''}
                               onChange={(event) => setMarkInputs((current) => ({
                                 ...current,
                                 [key]: event.target.value,
-                              }))} />
+                              }))}
+                            />
                           </label>
                         )
                       })}
                     </div>
-                    <button className="btn-secondary" type="submit" disabled={marksMutation.isPending}>
+                    <button className="btn-secondary advisor-mark-submit" type="submit" disabled={marksMutation.isPending}>
                       {marksMutation.isPending ? 'Saving marks…' : 'Save advisor marks'}
                     </button>
                   </form>
